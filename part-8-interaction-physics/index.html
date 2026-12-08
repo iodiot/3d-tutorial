@@ -1,0 +1,856 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Three.js from Scratch, Part 8: Grab, Throw, Collide — Mike Smahin</title>
+<meta name="description" content="The series finale: make three.js scenes you can touch. Pointer events and Raycaster picking with hover, click and layers, picking instances of an InstancedMesh by instanceId, dragging with DragControls and on a plane, Rapier physics with rigid bodies, colliders and mesh syncing, a fixed timestep with interpolation, grabbing and throwing bodies with the pointer, and what Part 7's performance lessons mean for physics. With a physics playground, diagrams, screenshots and a wrap-up of all eight parts.">
+<link rel="canonical" href="https://iodiot.github.io/3d-tutorial/part-8-interaction-physics/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Three.js from Scratch, Part 8: Grab, Throw, Collide — Mike Smahin">
+<meta property="og:description" content="The series finale: make three.js scenes you can touch. Pointer events and Raycaster picking with hover, click and layers, picking instances of an InstancedMesh by instanceId, dragging with DragControls and on a plane, Rapier physics with rigid bodies, colliders and mesh syncing, a fixed timestep with interpolation, grabbing and throwing bodies with the pointer, and what Part 7's performance lessons mean for physics. With a physics playground, diagrams, screenshots and a wrap-up of all eight parts.">
+<meta property="og:url" content="https://iodiot.github.io/3d-tutorial/part-8-interaction-physics/">
+<meta property="og:image" content="https://iodiot.github.io/3d-tutorial/images/part-8/social-card.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="675">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d12'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='16' text-anchor='middle' fill='%237cf5d4'%3E3D%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/3d-tutorial/assets/style.css?v=4">
+</head>
+<body>
+<div class="bg"></div>
+<header class="nav">
+  <a class="brand" href="/">Mike Smahin</a>
+  <nav>
+    <a href="/3d-tutorial/">3D Tutorial</a>
+    <a href="/blog/">Blog</a>
+    <a href="/">Portfolio</a>
+  </nav>
+</header>
+<main>
+<article class="post">
+  <header class="post-head">
+    <p class="eyebrow"><a href="/3d-tutorial/">← Three.js from Scratch · all parts</a></p>
+    <h1>Three.js from Scratch, Part 8: Grab, Throw, Collide</h1>
+    <p class="title-support">Free series · Support it: <span class="title-support-link">☕ <a href="https://buymeacoffee.com/iodiot" target="_blank" rel="noopener">Buy Me a Coffee</a> ·</span> <span class="title-support-link">♥ <a href="https://github.com/sponsors/iodiot" target="_blank" rel="noopener">GitHub Sponsors</a></span></p>
+    <p class="meta-line"><time datetime="2026-12-08">Dec 8, 2026</time> · Mike Smahin</p>
+    <ul class="tags"><li class="topic">part 8</li><li>three.js</li><li>raycaster</li><li>physics</li><li>rapier</li><li>interaction</li></ul>
+  </header>
+  <div class="prose"><p>For seven parts our scenes have been something to look at. You could orbit the camera, flip a switch in a panel, and that was it. The objects themselves did not care about you, and they did not care about each other either: a box could pass straight through a sphere and neither would notice.</p>
+<p>This last part fixes both. First the <strong>interaction</strong>: find out which object is under the mouse pointer, highlight it, click it, and drag it around, including one instance out of the thousands in an <code>InstancedMesh</code>. Then the <strong>physics</strong>: we hand our objects to a real physics engine, Rapier, so that they fall, bounce, stack and knock each other over. We run that engine at a fixed rate that does not care about the display's refresh rate, and we draw it smoothly anyway. Finally, the two come together: you grab a body with the pointer and throw it. Here is where we end up, so try it now. Grab a box and throw it, or Shift+click to fire a cannonball at the tower:</p>
+<div class="demo">
+  <iframe src="/3d-tutorial/demos/part-8/" title="Live demo: a physics playground. A tower of wooden-block style planks stands in a walled arena, surrounded by a pile of colourful boxes, balls and barrels. You can grab any object with the pointer and throw it, or Shift+click to fire a heavy ball. A panel spawns more shapes, makes it rain, builds a new tower, changes gravity, bounciness and time scale, and has explode and reset buttons. A status box shows the number of bodies, how many are awake, the physics time per step, the picking time and the draw calls." loading="lazy"></iframe>
+</div>
+<p class="demo-links"><a href="/3d-tutorial/demos/part-8/" target="_blank" rel="noopener">Open the demo full screen ↗</a> · <a href="https://github.com/iodiot/3d-tutorial/tree/main/demos/part-8" target="_blank" rel="noopener">Source on GitHub ↗</a></p>
+<blockquote>
+<p>Everything uses Three.js <strong>r186</strong> (npm version <code>0.186.1</code>) and the classic <code>WebGLRenderer</code>, with the import map from Parts 1 to 4. For physics we add <strong>Rapier 0.21.0</strong>, the <code>@dimforge/rapier3d-compat</code> package from jsDelivr. As in Part 7, the timings in the screenshots come from a headless browser with a <em>software</em> GPU, so the frame rates are far lower than on your machine. Physics and picking run on the CPU, so their milliseconds are closer to real life, but they are still from my test machine, not yours.</p>
+</blockquote>
+<h2>Step 1: pointer events and Raycaster</h2>
+<p>The screen is flat and the scene is not. To find out what is under the mouse, three.js does what a camera does in reverse: it shoots a <strong>ray</strong> from the camera through the pixel under the pointer, out into the scene, and lists every object that ray passes through. That is <code>Raycaster</code>.</p>
+<p>It works in three steps. First, convert the pointer position from pixels into <strong>normalized device coordinates</strong> (NDC): x and y from −1 to +1, with +1 at the top. Use the canvas rectangle, not the window, because the canvas does not always fill the page (it does not on this site):</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">const</span> raycaster = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Raycaster</span>();
+<span class="hljs-keyword">const</span> pointer = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector2</span>();
+
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">setPointer</span>(<span class="hljs-params">event</span>) {
+  <span class="hljs-keyword">const</span> rect = renderer.<span class="hljs-property">domElement</span>.<span class="hljs-title function_">getBoundingClientRect</span>();
+  pointer.<span class="hljs-property">x</span> = ((event.<span class="hljs-property">clientX</span> - rect.<span class="hljs-property">left</span>) / rect.<span class="hljs-property">width</span>) * <span class="hljs-number">2</span> - <span class="hljs-number">1</span>;
+  pointer.<span class="hljs-property">y</span> = -((event.<span class="hljs-property">clientY</span> - rect.<span class="hljs-property">top</span>) / rect.<span class="hljs-property">height</span>) * <span class="hljs-number">2</span> + <span class="hljs-number">1</span>;   <span class="hljs-comment">// y is flipped: +1 is the top</span>
+}
+</code></pre>
+<p>Then build the ray from the camera through that point, and test objects against it:</p>
+<pre class="hljs"><code class="language-js">raycaster.<span class="hljs-title function_">setFromCamera</span>(pointer, camera);
+<span class="hljs-keyword">const</span> hits = raycaster.<span class="hljs-title function_">intersectObjects</span>(pickable, <span class="hljs-literal">false</span>);  <span class="hljs-comment">// false: do not test the children</span>
+<span class="hljs-keyword">if</span> (hits.<span class="hljs-property">length</span>) {
+  <span class="hljs-keyword">const</span> hit = hits[<span class="hljs-number">0</span>];        <span class="hljs-comment">// the nearest one</span>
+  hit.<span class="hljs-property">object</span>;                 <span class="hljs-comment">// the Mesh</span>
+  hit.<span class="hljs-property">distance</span>;               <span class="hljs-comment">// from the camera, in world units</span>
+  hit.<span class="hljs-property">point</span>;                  <span class="hljs-comment">// where the ray hit, in world space</span>
+  hit.<span class="hljs-property">faceIndex</span>;              <span class="hljs-comment">// which triangle</span>
+  hit.<span class="hljs-property">normal</span>;                 <span class="hljs-comment">// the interpolated normal there, in the object&#x27;s own space</span>
+  hit.<span class="hljs-property">uv</span>;                     <span class="hljs-comment">// the texture coordinate there</span>
+}
+</code></pre>
+<p><code>intersectObjects</code> returns <strong>every</strong> hit along the ray, sorted nearest first, so <code>hits[0]</code> is what the user sees. A ray that goes through a sphere hits it twice, on the way in and on the way out, but only for double-sided materials. By default a ray only hits front faces, the same faces the renderer draws.</p>
+<figure>
+  <img src="/3d-tutorial/images/part-8/picking.svg" alt="Diagram in three panels. 1, pointer to NDC: a screen rectangle with corners labelled minus one plus one and plus one minus one, a pointer arrow, and the two formulas for x and y using clientX, clientY, the canvas rectangle's left, top, width and height. 2, setFromCamera to a ray: a camera shoots a yellow ray through the near plane; it passes a glass pane on layer 1, which is skipped, then hits a red box, labelled hits zero, and a yellow sphere behind it, labelled hits one; an arrow marks the distance. 3, a hit: a card listing object, distance, point in world space, face and faceIndex, normal in local space, uv, instanceId for InstancedMesh and batchId for BatchedMesh. Footer: picking is a ray test on the CPU, so test only what can be picked, at most once per frame." width="900" height="440" loading="lazy">
+</figure>
+<p><strong>Hover and click.</strong> Hovering means picking on <code>pointermove</code>. Clicking is less obvious than it sounds, because <code>OrbitControls</code> also uses the left button: a click that ends an orbit drag should not select anything. So the demo counts a click only when the pointer moved less than five pixels between <code>pointerdown</code> and <code>pointerup</code>:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">let</span> downAt = <span class="hljs-literal">null</span>;
+canvas.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;pointerdown&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> { downAt = { <span class="hljs-attr">x</span>: e.<span class="hljs-property">clientX</span>, <span class="hljs-attr">y</span>: e.<span class="hljs-property">clientY</span> }; });
+canvas.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;pointerup&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> {
+  <span class="hljs-keyword">if</span> (!downAt || <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">hypot</span>(e.<span class="hljs-property">clientX</span> - downAt.<span class="hljs-property">x</span>, e.<span class="hljs-property">clientY</span> - downAt.<span class="hljs-property">y</span>) &gt; <span class="hljs-number">5</span>) <span class="hljs-keyword">return</span>;  <span class="hljs-comment">// it was a drag</span>
+  <span class="hljs-title function_">setPointer</span>(e);
+  <span class="hljs-title function_">pick</span>();
+  <span class="hljs-keyword">if</span> (hovered) hovered.<span class="hljs-property">material</span>.<span class="hljs-property">color</span>.<span class="hljs-title function_">setHSL</span>(<span class="hljs-title class_">Math</span>.<span class="hljs-title function_">random</span>(), <span class="hljs-number">0.75</span>, <span class="hljs-number">0.6</span>);
+});
+</code></pre>
+<p>Use <strong>pointer events</strong>, not mouse events. <code>pointerdown</code>, <code>pointermove</code> and <code>pointerup</code> fire for the mouse, a pen and a finger alike, so the same code works on phones. <code>OrbitControls</code> sets <code>touch-action: none</code> on the canvas, so the browser does not scroll the page under your finger.</p>
+<p><strong>Pick once per frame.</strong> A mouse can send more than a hundred <code>pointermove</code> events per second, more than the screen draws. Raycasting in the event handler wastes work, so the handler only stores the position and sets a flag, and the animation loop does the picking:</p>
+<pre class="hljs"><code class="language-js">canvas.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;pointermove&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> { <span class="hljs-title function_">setPointer</span>(e); pointerDirty = <span class="hljs-literal">true</span>; });
+
+renderer.<span class="hljs-title function_">setAnimationLoop</span>(<span class="hljs-function">() =&gt;</span> {
+  <span class="hljs-keyword">if</span> (controls.<span class="hljs-title function_">update</span>() || pointerDirty) { <span class="hljs-title function_">pick</span>(); pointerDirty = <span class="hljs-literal">false</span>; }  <span class="hljs-comment">// the camera moved, or the pointer did</span>
+  renderer.<span class="hljs-title function_">render</span>(scene, camera);
+});
+</code></pre>
+<p>There is one trap here, and step 1 fell into it while I wrote it. <code>Raycaster</code> uses the objects' and the camera's <code>matrixWorld</code>, and those are only brought up to date by <code>renderer.render()</code>. Pick <strong>before the first render</strong>, or right after you moved something, and you test against stale matrices: nothing gets hit. So <code>pick()</code> updates them first. The camera is not part of the scene, so it needs a call of its own:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">function</span> <span class="hljs-title function_">pick</span>(<span class="hljs-params"></span>) {
+  scene.<span class="hljs-title function_">updateMatrixWorld</span>();
+  camera.<span class="hljs-title function_">updateMatrixWorld</span>();
+  raycaster.<span class="hljs-title function_">setFromCamera</span>(pointer, camera);
+  <span class="hljs-comment">// ...</span>
+}
+</code></pre>
+<p><strong>Layers.</strong> Not everything that is visible should be pickable: glass, a particle effect, a helper, a big invisible trigger volume. Every <code>Object3D</code> has <code>layers</code>, a set of 32 on/off bits, and an object is drawn only if it shares a layer with the camera. The same rule holds for the ray: an object is tested only if it shares a layer with <code>raycaster.layers</code>. In step 1 the glass pane is on layer 1 only. The camera has layer 1 enabled, so it draws the glass. The raycaster is on layer 0 only, so the ray goes straight through to the shapes behind:</p>
+<pre class="hljs"><code class="language-js">glass.<span class="hljs-property">layers</span>.<span class="hljs-title function_">set</span>(<span class="hljs-number">1</span>);          <span class="hljs-comment">// only layer 1</span>
+camera.<span class="hljs-property">layers</span>.<span class="hljs-title function_">enable</span>(<span class="hljs-number">1</span>);      <span class="hljs-comment">// the camera draws layers 0 and 1</span>
+<span class="hljs-comment">// raycaster.layers is layer 0 by default: the glass is skipped</span>
+raycaster.<span class="hljs-property">layers</span>.<span class="hljs-title function_">enable</span>(<span class="hljs-number">1</span>);   <span class="hljs-comment">// the &quot;ray sees layer 1&quot; checkbox: now the glass blocks the ray</span>
+</code></pre>
+<figure>
+  <img src="/3d-tutorial/images/part-8/step-1-picking.webp" alt="Screenshot of step 1: a red box, a yellow sphere, a green torus knot, a blue cone and a purple cylinder in a row on a dark floor, with a transparent glass pane with light blue edges standing in front of the first three. A small white dot sits on the sphere where the ray hit it. The status box shows the pointer in NDC, raycaster.layers 0 only, hits zero sphere at distance 10.29 with its point, faceIndex and normal, one hit, and zero clicks. A panel has a ray sees layer 1 checkbox." width="960" height="600" loading="lazy">
+  <figcaption>Step 1: the pointer is over the sphere, behind the glass. The glass is on layer 1, so the ray ignores it. (<a href="/3d-tutorial/demos/part-8/step-1.html" target="_blank" rel="noopener">step-1.html</a>)</figcaption>
+</figure>
+<p>The highlight itself is just <code>material.emissive.set(0x444444)</code> on the hovered mesh and back to black on the old one. That only works because each shape has its own material. If several meshes share one material, highlighting one would light up all of them.</p>
+<h2>Step 2: picking instances</h2>
+<p>In Part 7 we drew thousands of objects with one <code>InstancedMesh</code>. To the raycaster, that is one object, but the hit still tells you <strong>which copy</strong> was hit: <code>hit.instanceId</code>. With a <code>BatchedMesh</code>, the same field is called <code>hit.batchId</code>. Step 2 is a field of 900 cubes in one draw call. Hover one and it turns pink and grows; click one and it pops:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">const</span> hits = raycaster.<span class="hljs-title function_">intersectObject</span>(mesh);   <span class="hljs-comment">// mesh is an InstancedMesh</span>
+<span class="hljs-keyword">const</span> id = hits.<span class="hljs-property">length</span> ? hits[<span class="hljs-number">0</span>].<span class="hljs-property">instanceId</span> : -<span class="hljs-number">1</span>;
+
+<span class="hljs-keyword">if</span> (hoveredId &gt;= <span class="hljs-number">0</span>) mesh.<span class="hljs-title function_">setColorAt</span>(hoveredId, baseColors[hoveredId]);   <span class="hljs-comment">// un-highlight the old one</span>
+<span class="hljs-keyword">if</span> (id &gt;= <span class="hljs-number">0</span>) mesh.<span class="hljs-title function_">setColorAt</span>(id, <span class="hljs-variable constant_">HIGHLIGHT</span>);
+mesh.<span class="hljs-property">instanceColor</span>.<span class="hljs-property">needsUpdate</span> = <span class="hljs-literal">true</span>;          <span class="hljs-comment">// upload the colours again</span>
+hoveredId = id;
+</code></pre>
+<p>Everything we know from Part 7 about instances applies. The colour is changed with <code>setColorAt</code>, the size and position with <code>setMatrixAt</code>, and neither shows up until you set <code>needsUpdate</code> on <code>instanceColor</code> or <code>instanceMatrix</code>. To &quot;pop&quot; a cube, the demo shrinks its matrix to scale 0 and grows it back two seconds later. Nothing is deleted, so nothing is reallocated.</p>
+<figure>
+  <img src="/3d-tutorial/images/part-8/step-2-instances.webp" alt="Screenshot of step 2: a field of 900 tall and short cubes in six colours, seen from above at an angle, like a tiny city. One cube near the centre is bright pink and taller than its neighbours. The status box says InstancedMesh, 900 cubes, 1 draw call, instanceId 585, its distance and point, and raycast 1.90 ms, tests every instance." width="960" height="600" loading="lazy">
+  <figcaption>Step 2: one draw call, and the ray still knows that the pink cube is instance 585. (<a href="/3d-tutorial/demos/part-8/step-2.html" target="_blank" rel="noopener">step-2.html</a>)</figcaption>
+</figure>
+<p>Look at the cost line. <code>InstancedMesh.raycast</code> first tests the bounding sphere around all the instances, and if the ray passes through it, it tests <strong>every instance</strong>, one by one, with its own matrix. Instancing saves draw calls, not raycasting work. On my test machine one ray against the field cost about 0.35 ms at 1,000 cubes, 0.76 ms at 10,000 and 3 ms at 40,000. Switch the panel to 40,000 cubes and move the mouse: the cost line grows with the count. Two ways out:</p>
+<ul>
+<li><strong>A spatial index.</strong> The <code>three-mesh-bvh</code> library builds a bounding volume hierarchy for a geometry, so a ray only tests the few triangles near its path instead of all of them. That is the fix for big, detailed meshes.</li>
+<li><strong>Let the physics engine pick.</strong> A physics engine already keeps every collider in a spatial index for its own collision checks. We will use that in step 6, and in the final demo it is hundreds of times cheaper than testing every instance.</li>
+</ul>
+<p>Also remember the bounding sphere from Part 7: three.js computes it once and does not update it when instances move. That breaks raycasting as well as culling. If the instances moved outside the old sphere, call <code>mesh.computeBoundingSphere()</code> before you pick.</p>
+<h2>Step 3: dragging</h2>
+<p>Dragging means: on <code>pointerdown</code>, pick an object; on <code>pointermove</code>, move it so that it stays under the pointer; on <code>pointerup</code>, let go. The question is <em>where</em> &quot;under the pointer&quot; is. The pointer is a ray, not a point, so we need a surface for the ray to hit: a <strong>plane</strong>. Which plane we choose decides how dragging feels.</p>
+<p><strong><code>DragControls</code></strong> from the addons does the whole thing for a list of objects. It picks on <code>pointerdown</code>, highlights on hover, and moves the object on a plane that <strong>faces the camera</strong> and passes through the object:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">import</span> { <span class="hljs-title class_">DragControls</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;three/addons/controls/DragControls.js&#x27;</span>;
+
+<span class="hljs-keyword">const</span> drag = <span class="hljs-keyword">new</span> <span class="hljs-title class_">DragControls</span>(crates, camera, renderer.<span class="hljs-property">domElement</span>);
+drag.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;hoveron&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> e.<span class="hljs-property">object</span>.<span class="hljs-property">material</span>.<span class="hljs-property">emissive</span>.<span class="hljs-title function_">set</span>(<span class="hljs-number">0x333333</span>));
+drag.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;hoveroff&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> e.<span class="hljs-property">object</span>.<span class="hljs-property">material</span>.<span class="hljs-property">emissive</span>.<span class="hljs-title function_">set</span>(<span class="hljs-number">0x000000</span>));
+drag.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;dragstart&#x27;</span>, <span class="hljs-function">() =&gt;</span> { orbit.<span class="hljs-property">enabled</span> = <span class="hljs-literal">false</span>; });   <span class="hljs-comment">// do not orbit while dragging</span>
+drag.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;dragend&#x27;</span>, <span class="hljs-function">() =&gt;</span> { orbit.<span class="hljs-property">enabled</span> = <span class="hljs-literal">true</span>; });
+drag.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;drag&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> {
+  <span class="hljs-comment">// the camera-facing plane goes through the floor too: keep the crate above it</span>
+  <span class="hljs-keyword">const</span> half = e.<span class="hljs-property">object</span>.<span class="hljs-property">geometry</span>.<span class="hljs-property">parameters</span>.<span class="hljs-property">height</span> / <span class="hljs-number">2</span>;
+  e.<span class="hljs-property">object</span>.<span class="hljs-property">position</span>.<span class="hljs-property">y</span> = <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">max</span>(half, e.<span class="hljs-property">object</span>.<span class="hljs-property">position</span>.<span class="hljs-property">y</span>);
+});
+</code></pre>
+<p>The other properties worth knowing are <code>drag.recursive</code> (pick children too, <code>true</code> by default), <code>drag.transformGroup</code> (move the whole group instead of the child that was hit), and <code>drag.enabled</code>. With the right mouse button, <code>DragControls</code> <strong>rotates</strong> the object instead of moving it, at <code>drag.rotateSpeed</code>.</p>
+<p>The camera-facing plane is great for objects floating in space. On a floor it is odd: move the pointer down and the crate moves toward the camera <em>and down</em>, into the floor. That is why the <code>drag</code> handler above clamps <code>y</code>. For things that stand on a floor, a <strong>horizontal plane</strong> at the height where you grabbed is usually what people expect. It only takes a few lines to do it yourself:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">const</span> plane = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Plane</span>(<span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>), <span class="hljs-number">0</span>);
+<span class="hljs-keyword">const</span> offset = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>(), hitPoint = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>();
+
+canvas.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;pointerdown&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">event</span>) =&gt;</span> {
+  <span class="hljs-title function_">setPointer</span>(event);
+  raycaster.<span class="hljs-title function_">setFromCamera</span>(pointer, camera);
+  <span class="hljs-keyword">const</span> hit = raycaster.<span class="hljs-title function_">intersectObjects</span>(crates, <span class="hljs-literal">false</span>)[<span class="hljs-number">0</span>];
+  <span class="hljs-keyword">if</span> (!hit) <span class="hljs-keyword">return</span>;                               <span class="hljs-comment">// empty space: let OrbitControls have it</span>
+  dragged = hit.<span class="hljs-property">object</span>;
+  plane.<span class="hljs-property">constant</span> = -hit.<span class="hljs-property">point</span>.<span class="hljs-property">y</span>;                  <span class="hljs-comment">// the plane y = hit.point.y</span>
+  offset.<span class="hljs-title function_">copy</span>(dragged.<span class="hljs-property">position</span>).<span class="hljs-title function_">sub</span>(hit.<span class="hljs-property">point</span>);   <span class="hljs-comment">// so the crate does not jump to the pointer</span>
+  orbit.<span class="hljs-property">enabled</span> = <span class="hljs-literal">false</span>;
+  canvas.<span class="hljs-title function_">setPointerCapture</span>(event.<span class="hljs-property">pointerId</span>);      <span class="hljs-comment">// keep getting moves outside the canvas</span>
+}, { <span class="hljs-attr">capture</span>: <span class="hljs-literal">true</span> });
+
+canvas.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;pointermove&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">event</span>) =&gt;</span> {
+  <span class="hljs-keyword">if</span> (!dragged) <span class="hljs-keyword">return</span>;
+  <span class="hljs-title function_">setPointer</span>(event);
+  raycaster.<span class="hljs-title function_">setFromCamera</span>(pointer, camera);
+  <span class="hljs-keyword">if</span> (raycaster.<span class="hljs-property">ray</span>.<span class="hljs-title function_">intersectPlane</span>(plane, hitPoint)) {
+    dragged.<span class="hljs-property">position</span>.<span class="hljs-property">x</span> = hitPoint.<span class="hljs-property">x</span> + offset.<span class="hljs-property">x</span>;
+    dragged.<span class="hljs-property">position</span>.<span class="hljs-property">z</span> = hitPoint.<span class="hljs-property">z</span> + offset.<span class="hljs-property">z</span>;
+  }
+});
+</code></pre>
+<p>Three details matter here:</p>
+<ul>
+<li><strong>The offset.</strong> Without it, the crate's centre jumps to the pointer when you grab it by a corner.</li>
+<li><strong><code>setPointerCapture</code>.</strong> Without it, you lose the crate when the pointer leaves the canvas during a fast drag.</li>
+<li><strong><code>{ capture: true }</code>.</strong> <code>OrbitControls</code> also listens to <code>pointerdown</code> on the canvas, and it was added first, so it would normally run first and start an orbit. A capturing listener on the same element runs before the non-capturing ones, so we can switch <code>orbit.enabled</code> off before <code>OrbitControls</code> sees the event.</li>
+</ul>
+<figure>
+  <img src="/3d-tutorial/images/part-8/drag-plane.svg" alt="Diagram in two panels, both showing a camera, a pointer ray and a purple crate on a floor. Left, DragControls: the plane, dashed orange, stands perpendicular to the view direction through the crate. The ray meets that plane below the floor line, so the dragged crate sinks into the floor; the note says to clamp y in the drag event. Right, manual horizontal plane: a dashed green plane at the grab height, y equals hit.point.y, set on pointerdown. The ray meets it at a white dot and the crate slides there along the floor, position equals hit plus offset, where offset is the position minus the grab point, so it does not jump." width="900" height="400" loading="lazy">
+</figure>
+<figure>
+  <img src="/3d-tutorial/images/part-8/step-3-drag.webp" alt="Screenshot of step 3: six coloured crates on a dark grid floor. The purple crate has been dragged toward the camera and to the left, and a yellow grid shows the horizontal drag plane at the height where it was grabbed. The status box says mode manual, ray intersects horizontal plane, dragging crate 5, its position, orbit off while dragging." width="960" height="600" loading="lazy">
+  <figcaption>Step 3 in manual mode: the yellow grid is the drag plane, at the height where the crate was grabbed. Switch the mode to compare with DragControls. (<a href="/3d-tutorial/demos/part-8/step-3.html" target="_blank" rel="noopener">step-3.html</a>)</figcaption>
+</figure>
+<p>So far, though, the crates are ghosts: drag one into another and they overlap. To make them push each other, fall and stack, we need physics.</p>
+<h2>Step 4: a physics engine, Rapier</h2>
+<p>You could write gravity yourself in three lines: <code>velocity.y -= 9.81 * dt; position += velocity * dt</code>. Collisions are where it stops being three lines. You need to know which of a thousand objects touch, where exactly, how hard they push, and how a stack of boxes stays standing without jittering. That is a physics engine's job. The ones used most with three.js are <strong>Rapier</strong> (written in Rust, compiled to WebAssembly, fast and actively developed), cannon-es (pure JavaScript, small, easy to read) and Ammo.js (a port of Bullet). We use Rapier.</p>
+<p>Rapier has a 2D and a 3D version, and each comes in two packages. <code>@dimforge/rapier3d</code> loads its <code>.wasm</code> file the way bundlers expect. <code>@dimforge/rapier3d-compat</code> has the WebAssembly <strong>inlined</strong> as base64, so it works from a CDN with just an import map, which is what we want. It is a bigger download, 4.3 MB raw and about 1.2 MB as the CDN compresses it, and you have to wait for it once:</p>
+<pre class="hljs"><code class="language-html"><span class="hljs-tag">&lt;<span class="hljs-name">script</span> <span class="hljs-attr">type</span>=<span class="hljs-string">&quot;importmap&quot;</span>&gt;</span><span class="language-javascript">
+  {
+    <span class="hljs-string">&quot;imports&quot;</span>: {
+      <span class="hljs-string">&quot;three&quot;</span>: <span class="hljs-string">&quot;https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js&quot;</span>,
+      <span class="hljs-string">&quot;three/addons/&quot;</span>: <span class="hljs-string">&quot;https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/&quot;</span>,
+      <span class="hljs-string">&quot;@dimforge/rapier3d-compat&quot;</span>: <span class="hljs-string">&quot;https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs&quot;</span>
+    }
+  }
+</span><span class="hljs-tag">&lt;/<span class="hljs-name">script</span>&gt;</span>
+</code></pre>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">import</span> <span class="hljs-variable constant_">RAPIER</span> <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@dimforge/rapier3d-compat&#x27;</span>;
+<span class="hljs-keyword">await</span> <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-title function_">init</span>();          <span class="hljs-comment">// compiles the WebAssembly; nothing else works before this</span>
+</code></pre>
+<p>Rapier knows nothing about three.js. It has its own <strong>world</strong> with its own objects, and it never draws anything. A physics object is two things:</p>
+<ul>
+<li>a <strong>rigid body</strong>: where it is, how it is turned, how fast it moves and spins, its mass. A body is <code>dynamic</code> (moved by forces and collisions), <code>fixed</code> (never moves: floors, walls), or <code>kinematic</code> (moved by you, pushes dynamic bodies, but is not pushed back; more in step 5);</li>
+<li>one or more <strong>colliders</strong> attached to the body: the shape used for collisions, plus its surface: <code>friction</code>, <code>restitution</code> (bounciness, 0 to 1) and <code>density</code>, from which Rapier computes the mass.</li>
+</ul>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">const</span> world = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-title class_">World</span>({ <span class="hljs-attr">x</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">y</span>: -<span class="hljs-number">9.81</span>, <span class="hljs-attr">z</span>: <span class="hljs-number">0</span> });   <span class="hljs-comment">// gravity, metres per second squared</span>
+
+<span class="hljs-comment">// the floor: a fixed body with a box collider</span>
+<span class="hljs-keyword">const</span> floorBody = world.<span class="hljs-title function_">createRigidBody</span>(<span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">RigidBodyDesc</span>.<span class="hljs-title function_">fixed</span>().<span class="hljs-title function_">setTranslation</span>(<span class="hljs-number">0</span>, -<span class="hljs-number">0.25</span>, <span class="hljs-number">0</span>));
+world.<span class="hljs-title function_">createCollider</span>(<span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">ColliderDesc</span>.<span class="hljs-title function_">cuboid</span>(<span class="hljs-number">8</span>, <span class="hljs-number">0.25</span>, <span class="hljs-number">8</span>), floorBody);   <span class="hljs-comment">// HALF sizes: 16 × 0.5 × 16</span>
+
+<span class="hljs-comment">// a falling box</span>
+<span class="hljs-keyword">const</span> body = world.<span class="hljs-title function_">createRigidBody</span>(
+  <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">RigidBodyDesc</span>.<span class="hljs-title function_">dynamic</span>()
+    .<span class="hljs-title function_">setTranslation</span>(<span class="hljs-number">0</span>, <span class="hljs-number">6</span>, <span class="hljs-number">0</span>)
+    .<span class="hljs-title function_">setRotation</span>({ <span class="hljs-attr">x</span>: q.<span class="hljs-property">x</span>, <span class="hljs-attr">y</span>: q.<span class="hljs-property">y</span>, <span class="hljs-attr">z</span>: q.<span class="hljs-property">z</span>, <span class="hljs-attr">w</span>: q.<span class="hljs-property">w</span> })   <span class="hljs-comment">// a quaternion; a THREE.Quaternion works too</span>
+    .<span class="hljs-title function_">setAngularDamping</span>(<span class="hljs-number">0.4</span>),
+);
+world.<span class="hljs-title function_">createCollider</span>(<span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">ColliderDesc</span>.<span class="hljs-title function_">cuboid</span>(<span class="hljs-number">0.4</span>, <span class="hljs-number">0.4</span>, <span class="hljs-number">0.4</span>).<span class="hljs-title function_">setRestitution</span>(<span class="hljs-number">0.2</span>).<span class="hljs-title function_">setDensity</span>(<span class="hljs-number">1</span>), body);
+<span class="hljs-keyword">const</span> mesh = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Mesh</span>(<span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">BoxGeometry</span>(<span class="hljs-number">0.8</span>, <span class="hljs-number">0.8</span>, <span class="hljs-number">0.8</span>), material);
+</code></pre>
+<p>Watch the sizes. Rapier's <code>cuboid(hx, hy, hz)</code> takes <strong>half</strong> extents, three.js's <code>BoxGeometry(w, h, d)</code> full ones. In the same way, <code>cylinder(halfHeight, radius)</code> matches <code>CylinderGeometry(radius, radius, 2 * halfHeight)</code>, and <code>ball(r)</code> matches <code>SphereGeometry(r)</code>. Get it wrong and objects float above the floor or sink into each other. Units are up to you, but the defaults assume <strong>metres</strong>: gravity of 9.81 and objects from a few centimetres to a few metres. A box 100 units wide is a 100-metre box, and it falls like one.</p>
+<p>Then, every frame, step the world and copy each body's pose to its mesh. Rapier returns plain <code>{ x, y, z }</code> and <code>{ x, y, z, w }</code> objects, and <code>Vector3.copy</code> and <code>Quaternion.copy</code> accept them as they are:</p>
+<pre class="hljs"><code class="language-js">renderer.<span class="hljs-title function_">setAnimationLoop</span>(<span class="hljs-function">() =&gt;</span> {
+  world.<span class="hljs-title function_">step</span>();                                   <span class="hljs-comment">// advance by world.timestep, 1/60 s by default</span>
+  <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> { body, mesh } <span class="hljs-keyword">of</span> objects) {
+    mesh.<span class="hljs-property">position</span>.<span class="hljs-title function_">copy</span>(body.<span class="hljs-title function_">translation</span>());
+    mesh.<span class="hljs-property">quaternion</span>.<span class="hljs-title function_">copy</span>(body.<span class="hljs-title function_">rotation</span>());
+  }
+  renderer.<span class="hljs-title function_">render</span>(scene, camera);
+});
+</code></pre>
+<figure>
+  <img src="/3d-tutorial/images/part-8/two-worlds.svg" alt="Diagram: two big cards side by side. Left, Rapier World, simulates and draws nothing: a RigidBody box, dynamic, fixed or kinematic, with position, rotation, velocity, mass and sleeping; and a Collider box, attached to a body, with cuboid hx hy hz in half sizes, ball r, cylinder halfHeight r, friction, restitution and density. Right, three.js Scene, draws and knows nothing about physics: a Mesh box with mesh.position.copy t and mesh.quaternion.copy r; or an InstancedMesh box with matrix.compose, setMatrixAt and instanceMatrix.needsUpdate, one draw call per shape. A yellow arrow from Rapier to three.js is labelled translation and rotation, after every step. A green arrow back is labelled pointer input, setLinvel and applyImpulse. At the bottom, the loop in four boxes: input to forces, world.step, copy poses, renderer.render." width="900" height="430" loading="lazy">
+</figure>
+<p><strong>Sleeping.</strong> A body that has not moved for a while falls <strong>asleep</strong>: Rapier stops simulating it until something touches it or you wake it with <code>body.wakeUp()</code>, so a settled pile costs almost nothing. In step 4 sleeping bodies are drawn darker. Watch the pile go dark a second or two after it lands. Most of Rapier's setters take a <code>wakeUp</code> argument for this reason: <code>body.setLinvel(v, true)</code> gives a sleeping body a velocity <em>and</em> wakes it, while <code>false</code> would leave it asleep.</p>
+<p>One more detail from step 4: <code>setAngularDamping(0.4)</code>. Rapier has friction, but no <strong>rolling resistance</strong>: a ball on a flat floor rolls forever. A little angular damping, which slows the spin by a fraction every second, lets balls come to rest.</p>
+<figure>
+  <img src="/3d-tutorial/images/part-8/step-4-rapier.webp" alt="Screenshot of step 4: forty boxes, balls and barrels in six colours lie scattered on a dark floor after falling, some of them darker than the others. The status box says Rapier 0.21.0, world.step once per frame, 40 dynamic bodies plus 1 fixed floor, sleeping 17, step 0.17 ms. A panel has a restitution slider and drop 10 more and reset buttons." width="960" height="600" loading="lazy">
+  <figcaption>Step 4: forty bodies after the fall. Almost half of them are already asleep and drawn darker. (<a href="/3d-tutorial/demos/part-8/step-4.html" target="_blank" rel="noopener">step-4.html</a>)</figcaption>
+</figure>
+<h2>Step 5: a fixed timestep, and interpolation</h2>
+<p>Step 4 has a bug that you only see on some screens. <code>world.step()</code> advances the world by <code>world.timestep</code>, which is 1/60 of a second by default, and we call it once per frame. On a 60 Hz display that is right. On a 120 Hz display we step twice as often, and <strong>everything falls twice as fast</strong>. On a laptop that drops to 30 fps, everything moves in slow motion. Physics should not depend on the display.</p>
+<p>The obvious fix is to pass the real frame time: <code>world.timestep = dt</code>. Do not do that. A physics solver is only stable and repeatable with a <strong>constant</strong> step. With a varying step, the same throw lands in different places, stacks start to jitter, and after a long frame (a tab switch, a garbage collection) objects tunnel through walls.</p>
+<p>The standard answer is a <strong>fixed timestep with an accumulator</strong>. Keep a bank of real time. Each frame, add the frame's duration, then take as many fixed steps out of it as fit:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">const</span> <span class="hljs-variable constant_">STEP</span> = <span class="hljs-number">1</span> / <span class="hljs-number">60</span>;
+<span class="hljs-keyword">let</span> accumulator = <span class="hljs-number">0</span>;
+
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">update</span>(<span class="hljs-params">frameDt</span>) {
+  accumulator += <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">min</span>(frameDt, <span class="hljs-number">0.25</span>);         <span class="hljs-comment">// a 10-second tab switch should not run 600 steps</span>
+  <span class="hljs-keyword">let</span> steps = <span class="hljs-number">0</span>;
+  <span class="hljs-keyword">while</span> (accumulator &gt;= <span class="hljs-variable constant_">STEP</span> &amp;&amp; steps &lt; <span class="hljs-number">5</span>) {      <span class="hljs-comment">// at most 5 steps per frame</span>
+    <span class="hljs-title function_">savePreviousPoses</span>();
+    world.<span class="hljs-title function_">step</span>();                                 <span class="hljs-comment">// world.timestep stays 1/60</span>
+    accumulator -= <span class="hljs-variable constant_">STEP</span>;
+    steps++;
+  }
+  <span class="hljs-keyword">if</span> (steps === <span class="hljs-number">5</span>) accumulator = <span class="hljs-number">0</span>;               <span class="hljs-comment">// we cannot catch up: drop the rest</span>
+  <span class="hljs-keyword">const</span> alpha = accumulator / <span class="hljs-variable constant_">STEP</span>;               <span class="hljs-comment">// how far we are into the next step, 0..1</span>
+  <span class="hljs-title function_">drawInterpolated</span>(alpha);
+}
+</code></pre>
+<p>The cap matters. If one step costs more time than it simulates, every frame owes more steps than the last, and the app spirals into a freeze, the <strong>&quot;spiral of death&quot;</strong>. With a cap, a slow machine runs the physics in slow motion instead of freezing.</p>
+<p>Now the world runs at 60 steps per second on any screen. But look at what a 120 Hz screen gets: one frame with a step, one frame without, so objects move every second frame. On 144 Hz it is uneven, and that <strong>judders</strong>. The fix is <strong>interpolation</strong>. Keep the pose from before the last step as well as the current one, and draw each object between the two, <code>alpha</code> of the way:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> m <span class="hljs-keyword">of</span> movers) {
+  m.<span class="hljs-property">mesh</span>.<span class="hljs-property">position</span>.<span class="hljs-title function_">lerpVectors</span>(m.<span class="hljs-property">prevPos</span>, m.<span class="hljs-property">pos</span>, alpha);
+  m.<span class="hljs-property">mesh</span>.<span class="hljs-property">quaternion</span>.<span class="hljs-title function_">slerpQuaternions</span>(m.<span class="hljs-property">prevRot</span>, m.<span class="hljs-property">rot</span>, alpha);
+}
+</code></pre>
+<p>That draws the world up to one step (16.7 ms) in the past, which nobody notices, and the motion is smooth at any refresh rate. Quaternions are interpolated with <code>slerp</code>, not <code>lerp</code>, so the rotation stays a rotation.</p>
+<figure>
+  <img src="/3d-tutorial/images/part-8/fixed-timestep.svg" alt="Diagram of a time axis. Top row, frames: blue boxes of different widths, whenever the browser draws, including a pink 31 ms hitch. Bottom row, physics: orange boxes, all exactly one sixtieth of a second, 16.7 ms, labelled step. Dashed lines drop from each frame's end to show how many steps it ran: 0, 1, 0, 2 after the hitch, 1, 1. A zoom on one frame shows now between the last step and the next step, with alpha equals accumulator divided by step, about 0.3. Text: accumulator plus equals frame time; while accumulator is at least step, world.step and subtract step; draw lerp of previous and current by alpha. Footer: the simulation runs at the same rate on a 60 Hz laptop, a 120 Hz phone and through a hitch, and the picture is drawn one step behind, smoothly." width="900" height="400" loading="lazy">
+</figure>
+<p>Step 5 lets you see all of this. A white paddle sweeps forty balls around a round arena. Set the <strong>physics rate</strong> to 10 Hz and switch between the modes. &quot;One step per frame&quot; runs too fast. &quot;Fixed&quot; keeps the right speed but moves in visible jumps, ten per second. &quot;Fixed + interpolation&quot; is smooth, even at 10 Hz. &quot;Show physics poses&quot; draws the real physics positions as yellow wireframes, so you can see the drawn balls trailing them.</p>
+<figure>
+  <img src="/3d-tutorial/images/part-8/step-5-interpolation.webp" alt="Screenshot of step 5: a round arena with a ring of dark blue wall segments and a long white paddle across the middle, with coloured balls bunched against both sides of the paddle. Every ball has a yellow wireframe copy slightly ahead of it. The status box says fixed plus interpolation, physics 10 Hz, step 100 ms, display 21 fps, 0 steps this frame, 9 per second, alpha 0.44." width="960" height="600" loading="lazy">
+  <figcaption>Step 5 at a 10 Hz physics rate: the wireframes are the physics poses after the last step, and the solid balls are drawn 44% of the way there. (<a href="/3d-tutorial/demos/part-8/step-5.html" target="_blank" rel="noopener">step-5.html</a>)</figcaption>
+</figure>
+<p><strong>Kinematic bodies.</strong> The paddle is the third kind of body. A kinematic body is moved by you, not by forces, but it still pushes dynamic bodies out of its way, the way a door or a moving platform does. There are two flavours, <code>kinematicPositionBased()</code> and <code>kinematicVelocityBased()</code>. For a position-based one, you set where it should be at the <strong>end</strong> of the next step, and Rapier works out the velocity it needs to get there, so collisions with it are correct:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">const</span> paddle = world.<span class="hljs-title function_">createRigidBody</span>(<span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">RigidBodyDesc</span>.<span class="hljs-title function_">kinematicPositionBased</span>());
+world.<span class="hljs-title function_">createCollider</span>(<span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">ColliderDesc</span>.<span class="hljs-title function_">cuboid</span>(<span class="hljs-number">4.7</span>, <span class="hljs-number">0.35</span>, <span class="hljs-number">0.15</span>), paddle);
+
+<span class="hljs-comment">// before every world.step():</span>
+physicsTime += <span class="hljs-variable constant_">STEP</span>;
+q.<span class="hljs-title function_">setFromAxisAngle</span>(Y, physicsTime * <span class="hljs-number">1.2</span>);
+paddle.<span class="hljs-title function_">setNextKinematicRotation</span>(q);               <span class="hljs-comment">// or setNextKinematicTranslation(v)</span>
+</code></pre>
+<p>Drive it from <strong>physics time</strong>, the number of steps times <code>STEP</code>, not from the clock. Then it moves exactly the same at any frame rate. Calling <code>setTranslation</code> on a body teleports it instead, and anything it lands on gets shoved out with no velocity.</p>
+<h2>Step 6: grab and throw</h2>
+<p>Now the two halves meet. Picking a physics object could use three.js's <code>Raycaster</code>, as in step 1, but the physics world can answer the same question faster. Rapier keeps all colliders in its broad phase, a spatial index it already maintains to find collisions, and <code>world.castRay</code> uses it. We let three.js build the ray from the camera and hand it to Rapier:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">const</span> ray = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-title class_">Ray</span>({ <span class="hljs-attr">x</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">y</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">z</span>: <span class="hljs-number">0</span> }, { <span class="hljs-attr">x</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">y</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">z</span>: -<span class="hljs-number">1</span> });
+
+<span class="hljs-keyword">function</span> <span class="hljs-title function_">castFromPointer</span>(<span class="hljs-params"></span>) {
+  raycaster.<span class="hljs-title function_">setFromCamera</span>(pointer, camera);
+  ray.<span class="hljs-property">origin</span> = raycaster.<span class="hljs-property">ray</span>.<span class="hljs-property">origin</span>;              <span class="hljs-comment">// a Vector3 is an { x, y, z }</span>
+  ray.<span class="hljs-property">dir</span> = raycaster.<span class="hljs-property">ray</span>.<span class="hljs-property">direction</span>;
+  <span class="hljs-comment">// max distance 100; solid: a ray that starts inside a shape hits it at 0; ONLY_DYNAMIC skips the floor</span>
+  <span class="hljs-keyword">const</span> hit = world.<span class="hljs-title function_">castRay</span>(ray, <span class="hljs-number">100</span>, <span class="hljs-literal">true</span>, <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">QueryFilterFlags</span>.<span class="hljs-property">ONLY_DYNAMIC</span>);
+  <span class="hljs-keyword">if</span> (!hit) <span class="hljs-keyword">return</span> <span class="hljs-literal">null</span>;
+  <span class="hljs-keyword">return</span> {
+    <span class="hljs-attr">object</span>: hit.<span class="hljs-property">collider</span>.<span class="hljs-title function_">parent</span>().<span class="hljs-property">userData</span>,       <span class="hljs-comment">// the body we hit, and our own data on it</span>
+    <span class="hljs-attr">point</span>: <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>().<span class="hljs-title function_">copy</span>(ray.<span class="hljs-title function_">pointAt</span>(hit.<span class="hljs-property">timeOfImpact</span>)),
+  };
+}
+</code></pre>
+<p>The hit gives you the <strong>collider</strong>, and <code>collider.parent()</code> gives you its body. To get from there to your mesh, the demos keep a map, or put it in <code>body.userData</code>, a field Rapier leaves for you. Note the name <code>timeOfImpact</code>, the distance along the ray: older tutorials call it <code>toi</code>, which Rapier has since renamed. <code>castRayAndGetNormal</code> also returns the surface normal, and <code>intersectionsWithRay</code> calls you back for every hit.</p>
+<p><strong>Holding.</strong> How do you move a body that the physics engine is simulating? Setting its position every frame teleports it: it passes through walls, and when you let go it drops dead, because its velocity is zero. Making it kinematic while you hold it works better, but a kinematic body pushes everything and nothing pushes back, so you can shove it straight through a stack. The nicest option is the simplest one: keep the body <strong>dynamic</strong> and give it, every step, the <strong>velocity</strong> that would carry it to the pointer:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-comment">// on pointerdown: a plane facing the camera through the grab point, like DragControls</span>
+plane.<span class="hljs-title function_">setFromNormalAndCoplanarPoint</span>(camera.<span class="hljs-title function_">getWorldDirection</span>(tmp).<span class="hljs-title function_">negate</span>(), hit.<span class="hljs-property">point</span>);
+grabOffset.<span class="hljs-title function_">copy</span>(held.<span class="hljs-property">body</span>.<span class="hljs-title function_">translation</span>()).<span class="hljs-title function_">sub</span>(hit.<span class="hljs-property">point</span>);
+held.<span class="hljs-property">body</span>.<span class="hljs-title function_">setAngularDamping</span>(<span class="hljs-number">6</span>);                   <span class="hljs-comment">// no wild spinning while held</span>
+
+<span class="hljs-comment">// on pointermove: where should it be?</span>
+raycaster.<span class="hljs-property">ray</span>.<span class="hljs-title function_">intersectPlane</span>(plane, target);
+
+<span class="hljs-comment">// before every world.step(): a spring made of velocity</span>
+v.<span class="hljs-title function_">copy</span>(target).<span class="hljs-title function_">add</span>(grabOffset).<span class="hljs-title function_">sub</span>(held.<span class="hljs-property">body</span>.<span class="hljs-title function_">translation</span>()).<span class="hljs-title function_">multiplyScalar</span>(stiffness);
+<span class="hljs-keyword">if</span> (v.<span class="hljs-title function_">length</span>() &gt; maxSpeed) v.<span class="hljs-title function_">setLength</span>(maxSpeed);
+held.<span class="hljs-property">body</span>.<span class="hljs-title function_">setLinvel</span>(v, <span class="hljs-literal">true</span>);
+</code></pre>
+<p>The body still collides on the way, so you can drag a box into the tower and push blocks out. And <strong>throwing comes for free</strong>. When you let go, we simply stop setting the velocity, and the body keeps the one it had, which is the pointer's speed. Swing and release. A real <em>joint</em> between the body and an invisible kinematic body at the pointer (<code>RAPIER.JointData.spherical</code> or <code>spring</code>) gives an even more physical feel, at the cost of tuning it.</p>
+<p><strong>Fast objects.</strong> At 25 m/s a body moves 42 cm per step, more than the thickness of a block. With bad luck it is in front of a thin wall in one step and behind it in the next, and never touches it. That is <strong>tunnelling</strong>. <code>RigidBodyDesc.setCcdEnabled(true)</code> turns on <strong>continuous collision detection</strong> for that body: Rapier sweeps its shape along the path between steps. It costs more, so turn it on only for things that move fast: thrown objects and bullets.</p>
+<figure>
+  <img src="/3d-tutorial/images/part-8/step-6-throw.webp" alt="Screenshot of step 6: a tall tower of coloured planks, stacked in alternating directions like a wooden block game, stands on a dark floor next to a few loose cubes. One light blue cube is held up in the air, with a small yellow dot at the pointer. The status box says world.castRay ONLY_DYNAMIC, hover body 33, holding body 33 at 0.0 metres per second, last throw 0.0." width="960" height="600" loading="lazy">
+  <figcaption>Step 6: a cube held up by a velocity spring, ready to be thrown at the tower. (<a href="/3d-tutorial/demos/part-8/step-6.html" target="_blank" rel="noopener">step-6.html</a>)</figcaption>
+</figure>
+<h2>The final demo: a physics playground</h2>
+<p>The demo at the top puts it all together:</p>
+<ul>
+<li><strong>Grab and throw</strong> anything, as in step 6. Hovered objects get lighter and the one you hold turns yellow.</li>
+<li><strong>Shift+click</strong>, or set &quot;click to&quot; to &quot;shoot balls&quot;, to fire a heavy ball from the camera along the pointer ray: <code>setDensity(6)</code> and CCD.</li>
+<li><strong>Spawn 25</strong>, <strong>make it rain</strong> and <strong>build a tower</strong>, in boxes, balls, barrels or a mix.</li>
+<li><strong>World</strong>: gravity (try a little above zero), restitution for every collider, a time scale for slow motion, interpolation on and off, and &quot;tint sleeping&quot; to see which bodies Rapier is skipping.</li>
+<li><strong>💥 explode</strong> gives every body an impulse away from the centre with <code>body.applyImpulse()</code>. <strong>Reset</strong> builds the starting scene again.</li>
+</ul>
+<figure>
+  <img src="/3d-tutorial/images/part-8/final-playground.webp" alt="Screenshot of the final demo: a walled arena with a grid floor, a tall tower of coloured planks in the middle and a pile of boxes, balls and barrels in front of it. One ball under the pointer is lighter. The status box says physics playground, Rapier 0.21.0, 76 bodies, 36 awake, physics 0.34 ms per step, picking 0.400 ms with world.castRay, 18 draw calls. The lil-gui panel at the top right has Spawn and World folders, click to, explode and reset." width="960" height="600" loading="lazy">
+  <figcaption>The playground: 76 bodies and 18 draw calls. The panel on the right spawns, rains, builds and explodes.</figcaption>
+</figure>
+<figure>
+  <img src="/3d-tutorial/images/part-8/final-cannon.webp" alt="Screenshot of the final demo a moment after three heavy balls were fired at the tower: blocks from its lower half are knocked out to the left, two balls are stuck in the gap, and the top of the tower still stands above them. The status box says 79 bodies, 72 awake." width="960" height="600" loading="lazy">
+  <figcaption>Three cannonballs into the tower: the lower blocks fly out, the top still stands. For now.</figcaption>
+</figure>
+<figure>
+  <img src="/3d-tutorial/images/part-8/final-explode.webp" alt="Screenshot of the final demo just after the explode button, with extra shapes rained in: planks from the tower fly up and outward in a cloud, boxes, balls and barrels are scattered across the arena, some in the air. The status box says 113 bodies, 113 awake, 0.37 ms per step, 18 draw calls." width="960" height="600" loading="lazy">
+  <figcaption>Explode: 113 bodies awake at once, still 18 draw calls.</figcaption>
+</figure>
+<p>Under the hood, the playground uses one <code>InstancedMesh</code> per shape, four in total, and each body is an <strong>item</strong> that knows its instance and its two poses for interpolation:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">const</span> item = {
+  kind, body, <span class="hljs-attr">index</span>: kind.<span class="hljs-property">items</span>.<span class="hljs-property">length</span>,           <span class="hljs-comment">// instance number in kind.mesh</span>
+  pos, rot, prevPos, prevRot,                     <span class="hljs-comment">// after and before the last step</span>
+  color,
+};
+body.<span class="hljs-property">userData</span> = item;                             <span class="hljs-comment">// castRay → collider → body → item</span>
+kind.<span class="hljs-property">items</span>.<span class="hljs-title function_">push</span>(item);
+kind.<span class="hljs-property">mesh</span>.<span class="hljs-property">count</span> = kind.<span class="hljs-property">items</span>.<span class="hljs-property">length</span>;              <span class="hljs-comment">// draw only the instances in use</span>
+</code></pre>
+<p>Removing a body (it fell off the arena) must not leave a hole in the instance list. So the last item moves into the gap, takes over its instance number, and <code>mesh.count</code> goes down by one. That is a &quot;swap remove&quot;, with no reallocation and no shifting of thousands of matrices:</p>
+<pre class="hljs"><code class="language-js"><span class="hljs-keyword">function</span> <span class="hljs-title function_">remove</span>(<span class="hljs-params">item</span>) {
+  <span class="hljs-keyword">const</span> { kind } = item;
+  world.<span class="hljs-title function_">removeRigidBody</span>(item.<span class="hljs-property">body</span>);               <span class="hljs-comment">// also removes its colliders</span>
+  <span class="hljs-keyword">const</span> last = kind.<span class="hljs-property">items</span>.<span class="hljs-title function_">pop</span>();
+  <span class="hljs-keyword">if</span> (last !== item) { kind.<span class="hljs-property">items</span>[item.<span class="hljs-property">index</span>] = last; last.<span class="hljs-property">index</span> = item.<span class="hljs-property">index</span>; }
+  kind.<span class="hljs-property">mesh</span>.<span class="hljs-property">count</span> = kind.<span class="hljs-property">items</span>.<span class="hljs-property">length</span>;
+}
+</code></pre>
+<p>Every frame, after the fixed steps, each item's interpolated pose becomes its instance matrix:</p>
+<pre class="hljs"><code class="language-js">p.<span class="hljs-title function_">lerpVectors</span>(item.<span class="hljs-property">prevPos</span>, item.<span class="hljs-property">pos</span>, alpha);
+r.<span class="hljs-title function_">slerpQuaternions</span>(item.<span class="hljs-property">prevRot</span>, item.<span class="hljs-property">rot</span>, alpha);
+mesh.<span class="hljs-title function_">setMatrixAt</span>(i, matrix.<span class="hljs-title function_">compose</span>(p, r, one));
+<span class="hljs-comment">// after the loop:</span>
+mesh.<span class="hljs-property">instanceMatrix</span>.<span class="hljs-property">needsUpdate</span> = <span class="hljs-literal">true</span>;
+</code></pre>
+<figure>
+  <img src="/3d-tutorial/images/part-8/demo.gif" alt="Animation of the playground: a box is grabbed from the pile, lifted and thrown; heavy balls are fired into the base of the tower, which collapses; shapes rain down into the arena; then everything explodes outward in slow motion. Captions name each part." width="480" height="270" loading="lazy">
+  <figcaption>Grab and throw, cannonballs, rain, and an explosion in slow motion. Recorded frame by frame on a software GPU.</figcaption>
+</figure>
+<p>There is a 16-second video version too: <a href="/3d-tutorial/images/part-8/playground.mp4" target="_blank" rel="noopener">playground.mp4</a> (1280 × 720).</p>
+<h2>Performance: Part 7, applied to physics</h2>
+<p>Everything from Part 7 still holds. Physics simply adds a second big job to every frame, and it runs on the same main thread.</p>
+<p><strong>Draw calls stay flat.</strong> The playground has 18 draw calls whether it shows 80 bodies or 3,000. That is four instanced meshes, the floor, the grid and four walls, plus the shadow pass for the instances and the walls. Bodies never get their own <code>Mesh</code>. Steps 4 to 6 use a mesh per body to keep the code short, and that is fine for a few dozen objects, but not for a few thousand.</p>
+<p><strong>Instances move, so culling and bounds go stale.</strong> Instanced bodies fly all over the arena, far outside the bounding sphere three.js computed once. As in Part 7, the playground sets <code>frustumCulled = false</code> on each instanced mesh. Since picking goes through Rapier, the stale bounding sphere cannot break it.</p>
+<p><strong>Pick through the physics world.</strong> The CPU cost of picking, on my test machine:</p>
+<table>
+<thead>
+<tr>
+<th>bodies</th>
+<th><code>Raycaster</code> against an <code>InstancedMesh</code></th>
+<th><code>world.castRay</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1,000</td>
+<td>0.35 ms</td>
+<td>0.03 ms</td>
+</tr>
+<tr>
+<td>10,000</td>
+<td>0.76 ms</td>
+<td>0.005 ms</td>
+</tr>
+<tr>
+<td>40,000</td>
+<td>3.0 ms</td>
+<td>0.006 ms</td>
+</tr>
+</tbody>
+</table>
+<p>The Rapier column hardly grows, because its broad phase only looks at colliders near the ray. And pick once per frame, not on every <code>pointermove</code>.</p>
+<p><strong>Physics has a budget too.</strong> One step of 10,000 boxes resting on each other, all awake, took about <strong>22 ms</strong> on the same machine. That alone breaks the 16.7 ms frame. Four seconds later, with all of them asleep, the same step took <strong>1.6 ms</strong>. So:</p>
+<ul>
+<li><strong>Let bodies sleep.</strong> Do not wake everything every frame, for example by calling <code>setLinvel(v, true)</code> on bodies that do not need it. Wake them on purpose, as the gravity slider does with <code>world.forEachRigidBody((b) =&gt; b.wakeUp())</code>.</li>
+<li><strong>Use simple colliders.</strong> Balls, cuboids, capsules and cylinders are cheap. A <code>convexHull</code> of a few dozen points is fine. A <code>trimesh</code>, an exact copy of a render mesh, is for <strong>fixed</strong> level geometry only: it is slow for moving bodies, and has no inside, so things get stuck in it.</li>
+<li><strong>Clean up.</strong> Remove bodies that leave the world. The playground removes anything below y = −20, the physics version of Part 7's <code>dispose()</code>.</li>
+<li><strong>CCD only where needed</strong>, as in step 6.</li>
+<li><strong>Keep the step at 60 Hz</strong> and the cap at a few steps per frame. A slow machine then runs the physics in slow motion instead of freezing.</li>
+<li><strong>Measure it.</strong> The playground times <code>world.step()</code> with <code>performance.now()</code>, next to <code>renderer.info.render.calls</code>. That shows you whether a slow frame is physics, JavaScript or the GPU.</li>
+</ul>
+<p>When a scene really needs tens of thousands of active bodies, the next step is to run Rapier in a <strong>Web Worker</strong> and send the poses to the main thread in a typed array each step. Three.js then only copies matrices, and physics never blocks rendering.</p>
+<h2>When it goes wrong: common pitfalls</h2>
+<p><strong>Picking</strong></p>
+<ul>
+<li><strong>The ray never hits anything.</strong> You pick before the first <code>render()</code>, or right after moving objects, and the matrices are stale. Call <code>scene.updateMatrixWorld()</code> and <code>camera.updateMatrixWorld()</code> first. Also check that the pointer is converted with the canvas's <code>getBoundingClientRect()</code>, and that y is flipped.</li>
+<li><strong>The hit is off by a little, more toward the edges.</strong> The canvas's CSS size differs from its drawing size, or you used <code>innerWidth</code> for a canvas that does not fill the window. Use the rectangle.</li>
+<li><strong>Clicking through a transparent object, or not.</strong> Rays hit every visible mesh in the list, transparent or not, invisible ones included if you pass them. Leave them out of the list, or use layers.</li>
+<li><strong>The whole <code>InstancedMesh</code> stops being pickable.</strong> Its bounding sphere is from the first frame. Call <code>computeBoundingSphere()</code> after moving instances.</li>
+<li><strong>Hovering is slow with a big model.</strong> Every triangle is tested. Pick against a simple proxy mesh, or use <code>three-mesh-bvh</code>, or the physics world.</li>
+</ul>
+<p><strong>Dragging</strong></p>
+<ul>
+<li><strong>Grabbing an object also orbits the camera.</strong> <code>OrbitControls</code> saw the <code>pointerdown</code> first. Disable it in a capturing listener, or in <code>DragControls</code>' <code>dragstart</code>.</li>
+<li><strong>The object jumps to the pointer when grabbed.</strong> You forgot the offset between the grab point and the object's position.</li>
+<li><strong>Dragging stops when the pointer leaves the canvas.</strong> Call <code>setPointerCapture(event.pointerId)</code> on <code>pointerdown</code>.</li>
+</ul>
+<p><strong>Physics</strong></p>
+<ul>
+<li><strong><code>RAPIER.World is not a constructor</code>, or a WebAssembly error.</strong> You used Rapier before <code>await RAPIER.init()</code> finished, or imported <code>@dimforge/rapier3d</code> (no <code>-compat</code>) without a bundler.</li>
+<li><strong>Objects float above the floor, or sink into it.</strong> Rapier sizes are half sizes: <code>cuboid(0.5, 0.5, 0.5)</code> is a 1 × 1 × 1 box.</li>
+<li><strong>Everything is too fast on one computer and too slow on another.</strong> You step once per frame. Use a fixed step and an accumulator.</li>
+<li><strong>Motion judders although the frame rate is high.</strong> Fixed steps without interpolation. Lerp and slerp between the last two poses.</li>
+<li><strong>A changed setting does nothing to a pile.</strong> The bodies are asleep. Wake them (<code>wakeUp()</code>, or pass <code>true</code> as the <code>wakeUp</code> argument).</li>
+<li><strong>Fast objects pass through walls.</strong> Enable CCD on them, or make the walls thicker.</li>
+<li><strong>A stack jitters and creeps.</strong> Very different masses resting on each other, colliders that overlap at the start, or a step that varies. Start bodies slightly apart, keep mass ratios moderate, and keep the step fixed.</li>
+<li><strong>A body moved with <code>setTranslation</code> sends others flying.</strong> That is a teleport into them. Move held bodies with velocity, and kinematic bodies with <code>setNextKinematicTranslation</code>.</li>
+<li><strong>Memory grows as you spawn and remove.</strong> Every body you create must eventually go through <code>world.removeRigidBody()</code>. When the whole world goes, <code>world.free()</code> releases its WebAssembly memory.</li>
+</ul>
+<h2>The full code</h2>
+<p>This is the final demo, <code>demos/part-8/index.html</code>, in one file:</p>
+<pre class="hljs"><code class="language-html"><span class="hljs-meta">&lt;!doctype <span class="hljs-keyword">html</span>&gt;</span>
+<span class="hljs-tag">&lt;<span class="hljs-name">html</span> <span class="hljs-attr">lang</span>=<span class="hljs-string">&quot;en&quot;</span>&gt;</span>
+<span class="hljs-tag">&lt;<span class="hljs-name">head</span>&gt;</span>
+  <span class="hljs-tag">&lt;<span class="hljs-name">meta</span> <span class="hljs-attr">charset</span>=<span class="hljs-string">&quot;utf-8&quot;</span>&gt;</span>
+  <span class="hljs-tag">&lt;<span class="hljs-name">meta</span> <span class="hljs-attr">name</span>=<span class="hljs-string">&quot;viewport&quot;</span> <span class="hljs-attr">content</span>=<span class="hljs-string">&quot;width=device-width, initial-scale=1&quot;</span>&gt;</span>
+  <span class="hljs-tag">&lt;<span class="hljs-name">title</span>&gt;</span>Part 8 · Physics playground<span class="hljs-tag">&lt;/<span class="hljs-name">title</span>&gt;</span>
+  <span class="hljs-tag">&lt;<span class="hljs-name">style</span>&gt;</span><span class="language-css">
+    <span class="hljs-selector-tag">html</span>, <span class="hljs-selector-tag">body</span> { <span class="hljs-attribute">margin</span>: <span class="hljs-number">0</span>; <span class="hljs-attribute">height</span>: <span class="hljs-number">100%</span>; <span class="hljs-attribute">background</span>: <span class="hljs-number">#0d1017</span>; <span class="hljs-attribute">overflow</span>: hidden; }
+    <span class="hljs-selector-tag">canvas</span> { <span class="hljs-attribute">display</span>: block; }
+    <span class="hljs-selector-class">.panel</span> { <span class="hljs-attribute">position</span>: absolute; <span class="hljs-attribute">left</span>: <span class="hljs-number">12px</span>; <span class="hljs-attribute">top</span>: <span class="hljs-number">12px</span>; <span class="hljs-attribute">max-width</span>: <span class="hljs-built_in">calc</span>(<span class="hljs-number">100%</span> - <span class="hljs-number">48px</span>); <span class="hljs-attribute">font</span>: <span class="hljs-number">400</span> <span class="hljs-number">12px</span>/<span class="hljs-number">1.45</span> ui-monospace, Menlo, Consolas, monospace; <span class="hljs-attribute">color</span>: <span class="hljs-number">#e7eaf0</span>; <span class="hljs-attribute">background</span>: <span class="hljs-built_in">rgba</span>(<span class="hljs-number">18</span>, <span class="hljs-number">21</span>, <span class="hljs-number">29</span>, .<span class="hljs-number">85</span>); <span class="hljs-attribute">border</span>: <span class="hljs-number">1px</span> solid <span class="hljs-number">#3a4258</span>; <span class="hljs-attribute">border-radius</span>: <span class="hljs-number">8px</span>; <span class="hljs-attribute">padding</span>: <span class="hljs-number">8px</span> <span class="hljs-number">11px</span>; <span class="hljs-attribute">white-space</span>: pre; <span class="hljs-attribute">overflow</span>: hidden; <span class="hljs-attribute">pointer-events</span>: none; }
+    <span class="hljs-selector-class">.panel</span> <span class="hljs-selector-tag">b</span> { <span class="hljs-attribute">color</span>: <span class="hljs-number">#ffd166</span>; <span class="hljs-attribute">font-weight</span>: <span class="hljs-number">600</span>; }
+    <span class="hljs-selector-class">.hint</span> { <span class="hljs-attribute">position</span>: absolute; <span class="hljs-attribute">left</span>: <span class="hljs-number">12px</span>; <span class="hljs-attribute">bottom</span>: <span class="hljs-number">12px</span>; <span class="hljs-attribute">max-width</span>: <span class="hljs-built_in">calc</span>(<span class="hljs-number">100%</span> - <span class="hljs-number">120px</span>); <span class="hljs-attribute">font</span>: <span class="hljs-number">400</span> <span class="hljs-number">12px</span>/<span class="hljs-number">1.45</span> ui-monospace, Menlo, Consolas, monospace; <span class="hljs-attribute">color</span>: <span class="hljs-number">#9aa3b5</span>; <span class="hljs-attribute">pointer-events</span>: none; <span class="hljs-attribute">background</span>: <span class="hljs-built_in">rgba</span>(<span class="hljs-number">13</span>, <span class="hljs-number">16</span>, <span class="hljs-number">23</span>, .<span class="hljs-number">75</span>); <span class="hljs-attribute">padding</span>: <span class="hljs-number">2px</span> <span class="hljs-number">7px</span>; <span class="hljs-attribute">border-radius</span>: <span class="hljs-number">5px</span>; }
+  </span><span class="hljs-tag">&lt;/<span class="hljs-name">style</span>&gt;</span>
+  <span class="hljs-tag">&lt;<span class="hljs-name">script</span> <span class="hljs-attr">type</span>=<span class="hljs-string">&quot;importmap&quot;</span>&gt;</span><span class="language-javascript">
+    {
+      <span class="hljs-string">&quot;imports&quot;</span>: {
+        <span class="hljs-string">&quot;three&quot;</span>: <span class="hljs-string">&quot;https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js&quot;</span>,
+        <span class="hljs-string">&quot;three/addons/&quot;</span>: <span class="hljs-string">&quot;https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/&quot;</span>,
+        <span class="hljs-string">&quot;@dimforge/rapier3d-compat&quot;</span>: <span class="hljs-string">&quot;https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs&quot;</span>
+      }
+    }
+  </span><span class="hljs-tag">&lt;/<span class="hljs-name">script</span>&gt;</span>
+<span class="hljs-tag">&lt;/<span class="hljs-name">head</span>&gt;</span>
+<span class="hljs-tag">&lt;<span class="hljs-name">body</span>&gt;</span>
+  <span class="hljs-tag">&lt;<span class="hljs-name">div</span> <span class="hljs-attr">id</span>=<span class="hljs-string">&quot;status&quot;</span> <span class="hljs-attr">class</span>=<span class="hljs-string">&quot;panel&quot;</span>&gt;</span>Loading Rapier…<span class="hljs-tag">&lt;/<span class="hljs-name">div</span>&gt;</span>
+  <span class="hljs-tag">&lt;<span class="hljs-name">div</span> <span class="hljs-attr">class</span>=<span class="hljs-string">&quot;hint&quot;</span>&gt;</span>Grab anything and throw it · drag empty space to orbit · Shift+click (or &quot;click to: shoot&quot;) fires a ball<span class="hljs-tag">&lt;/<span class="hljs-name">div</span>&gt;</span>
+  <span class="hljs-tag">&lt;<span class="hljs-name">script</span> <span class="hljs-attr">type</span>=<span class="hljs-string">&quot;module&quot;</span>&gt;</span><span class="language-javascript">
+    <span class="hljs-keyword">import</span> * <span class="hljs-keyword">as</span> <span class="hljs-variable constant_">THREE</span> <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;three&#x27;</span>;
+    <span class="hljs-keyword">import</span> { <span class="hljs-title class_">OrbitControls</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;three/addons/controls/OrbitControls.js&#x27;</span>;
+    <span class="hljs-keyword">import</span> { <span class="hljs-variable constant_">GUI</span> } <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;three/addons/libs/lil-gui.module.min.js&#x27;</span>;
+    <span class="hljs-keyword">import</span> <span class="hljs-variable constant_">RAPIER</span> <span class="hljs-keyword">from</span> <span class="hljs-string">&#x27;@dimforge/rapier3d-compat&#x27;</span>;
+
+    <span class="hljs-keyword">await</span> <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-title function_">init</span>();
+
+    <span class="hljs-comment">// ---------- renderer, scene, camera ----------</span>
+    <span class="hljs-keyword">const</span> status = <span class="hljs-variable language_">document</span>.<span class="hljs-title function_">getElementById</span>(<span class="hljs-string">&#x27;status&#x27;</span>);
+    <span class="hljs-keyword">const</span> renderer = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">WebGLRenderer</span>({ <span class="hljs-attr">antialias</span>: <span class="hljs-literal">true</span> });
+    renderer.<span class="hljs-title function_">setPixelRatio</span>(<span class="hljs-title class_">Math</span>.<span class="hljs-title function_">min</span>(devicePixelRatio, <span class="hljs-number">2</span>));
+    renderer.<span class="hljs-title function_">setSize</span>(innerWidth, innerHeight);
+    renderer.<span class="hljs-property">toneMapping</span> = <span class="hljs-variable constant_">THREE</span>.<span class="hljs-property">ACESFilmicToneMapping</span>;
+    renderer.<span class="hljs-property">shadowMap</span>.<span class="hljs-property">enabled</span> = <span class="hljs-literal">true</span>;
+    <span class="hljs-variable language_">document</span>.<span class="hljs-property">body</span>.<span class="hljs-title function_">appendChild</span>(renderer.<span class="hljs-property">domElement</span>);
+
+    <span class="hljs-keyword">const</span> scene = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Scene</span>();
+    scene.<span class="hljs-property">background</span> = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Color</span>(<span class="hljs-number">0x0d1017</span>);
+    scene.<span class="hljs-property">fog</span> = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Fog</span>(<span class="hljs-number">0x0d1017</span>, <span class="hljs-number">35</span>, <span class="hljs-number">70</span>);
+    <span class="hljs-keyword">const</span> camera = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">PerspectiveCamera</span>(<span class="hljs-number">45</span>, innerWidth / innerHeight, <span class="hljs-number">0.1</span>, <span class="hljs-number">150</span>);
+    camera.<span class="hljs-property">position</span>.<span class="hljs-title function_">set</span>(-<span class="hljs-number">9</span>, <span class="hljs-number">9</span>, <span class="hljs-number">17</span>);
+    <span class="hljs-keyword">const</span> controls = <span class="hljs-keyword">new</span> <span class="hljs-title class_">OrbitControls</span>(camera, renderer.<span class="hljs-property">domElement</span>);
+    controls.<span class="hljs-property">enableDamping</span> = <span class="hljs-literal">true</span>;
+    controls.<span class="hljs-property">target</span>.<span class="hljs-title function_">set</span>(<span class="hljs-number">0</span>, <span class="hljs-number">1.8</span>, <span class="hljs-number">0</span>);
+    controls.<span class="hljs-property">maxPolarAngle</span> = <span class="hljs-title class_">Math</span>.<span class="hljs-property">PI</span> * <span class="hljs-number">0.48</span>;      <span class="hljs-comment">// stay above the floor</span>
+
+    scene.<span class="hljs-title function_">add</span>(<span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">HemisphereLight</span>(<span class="hljs-number">0xc4d6ff</span>, <span class="hljs-number">0x2a2420</span>, <span class="hljs-number">1.4</span>));
+    <span class="hljs-keyword">const</span> sun = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">DirectionalLight</span>(<span class="hljs-number">0xffffff</span>, <span class="hljs-number">2.6</span>);
+    sun.<span class="hljs-property">position</span>.<span class="hljs-title function_">set</span>(<span class="hljs-number">8</span>, <span class="hljs-number">16</span>, <span class="hljs-number">6</span>);
+    sun.<span class="hljs-property">castShadow</span> = <span class="hljs-literal">true</span>;
+    sun.<span class="hljs-property">shadow</span>.<span class="hljs-property">mapSize</span>.<span class="hljs-title function_">set</span>(<span class="hljs-number">2048</span>, <span class="hljs-number">2048</span>);
+    sun.<span class="hljs-property">shadow</span>.<span class="hljs-property">camera</span>.<span class="hljs-property">left</span> = sun.<span class="hljs-property">shadow</span>.<span class="hljs-property">camera</span>.<span class="hljs-property">bottom</span> = -<span class="hljs-number">13</span>;
+    sun.<span class="hljs-property">shadow</span>.<span class="hljs-property">camera</span>.<span class="hljs-property">right</span> = sun.<span class="hljs-property">shadow</span>.<span class="hljs-property">camera</span>.<span class="hljs-property">top</span> = <span class="hljs-number">13</span>;
+    sun.<span class="hljs-property">shadow</span>.<span class="hljs-property">camera</span>.<span class="hljs-property">far</span> = <span class="hljs-number">50</span>;
+    sun.<span class="hljs-property">shadow</span>.<span class="hljs-property">bias</span> = -<span class="hljs-number">0.0004</span>;
+    scene.<span class="hljs-title function_">add</span>(sun);
+
+    <span class="hljs-comment">// ---------- the physics world and the arena ----------</span>
+    <span class="hljs-keyword">const</span> world = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-title class_">World</span>({ <span class="hljs-attr">x</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">y</span>: -<span class="hljs-number">9.81</span>, <span class="hljs-attr">z</span>: <span class="hljs-number">0</span> });
+    <span class="hljs-keyword">const</span> <span class="hljs-variable constant_">SIZE</span> = <span class="hljs-number">11</span>;                              <span class="hljs-comment">// half the arena width</span>
+    <span class="hljs-keyword">const</span> arena = world.<span class="hljs-title function_">createRigidBody</span>(<span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">RigidBodyDesc</span>.<span class="hljs-title function_">fixed</span>());
+    world.<span class="hljs-title function_">createCollider</span>(<span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">ColliderDesc</span>.<span class="hljs-title function_">cuboid</span>(<span class="hljs-variable constant_">SIZE</span>, <span class="hljs-number">0.25</span>, <span class="hljs-variable constant_">SIZE</span>).<span class="hljs-title function_">setTranslation</span>(<span class="hljs-number">0</span>, -<span class="hljs-number">0.25</span>, <span class="hljs-number">0</span>).<span class="hljs-title function_">setFriction</span>(<span class="hljs-number">0.8</span>), arena);
+    <span class="hljs-keyword">const</span> floor = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Mesh</span>(<span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">BoxGeometry</span>(<span class="hljs-variable constant_">SIZE</span> * <span class="hljs-number">2</span>, <span class="hljs-number">0.5</span>, <span class="hljs-variable constant_">SIZE</span> * <span class="hljs-number">2</span>), <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">MeshStandardMaterial</span>({ <span class="hljs-attr">color</span>: <span class="hljs-number">0x1b202b</span>, <span class="hljs-attr">roughness</span>: <span class="hljs-number">1</span> }));
+    floor.<span class="hljs-property">position</span>.<span class="hljs-property">y</span> = -<span class="hljs-number">0.25</span>;
+    floor.<span class="hljs-property">receiveShadow</span> = <span class="hljs-literal">true</span>;
+    scene.<span class="hljs-title function_">add</span>(floor);
+    <span class="hljs-keyword">const</span> grid = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">GridHelper</span>(<span class="hljs-variable constant_">SIZE</span> * <span class="hljs-number">2</span>, <span class="hljs-variable constant_">SIZE</span> * <span class="hljs-number">2</span>, <span class="hljs-number">0x2c3344</span>, <span class="hljs-number">0x222837</span>);
+    grid.<span class="hljs-property">position</span>.<span class="hljs-property">y</span> = <span class="hljs-number">0.002</span>;
+    scene.<span class="hljs-title function_">add</span>(grid);
+    <span class="hljs-keyword">const</span> wallMaterial = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">MeshStandardMaterial</span>({ <span class="hljs-attr">color</span>: <span class="hljs-number">0x3a4258</span>, <span class="hljs-attr">roughness</span>: <span class="hljs-number">0.8</span> });
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> [x, z, hx, hz] <span class="hljs-keyword">of</span> [[<span class="hljs-number">0</span>, -<span class="hljs-variable constant_">SIZE</span>, <span class="hljs-variable constant_">SIZE</span>, <span class="hljs-number">0.2</span>], [<span class="hljs-number">0</span>, <span class="hljs-variable constant_">SIZE</span>, <span class="hljs-variable constant_">SIZE</span>, <span class="hljs-number">0.2</span>], [-<span class="hljs-variable constant_">SIZE</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0.2</span>, <span class="hljs-variable constant_">SIZE</span>], [<span class="hljs-variable constant_">SIZE</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0.2</span>, <span class="hljs-variable constant_">SIZE</span>]]) {
+      world.<span class="hljs-title function_">createCollider</span>(<span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">ColliderDesc</span>.<span class="hljs-title function_">cuboid</span>(hx, <span class="hljs-number">0.5</span>, hz).<span class="hljs-title function_">setTranslation</span>(x, <span class="hljs-number">0.5</span>, z), arena);
+      <span class="hljs-keyword">const</span> wall = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Mesh</span>(<span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">BoxGeometry</span>(hx * <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, hz * <span class="hljs-number">2</span>), wallMaterial);
+      wall.<span class="hljs-property">position</span>.<span class="hljs-title function_">set</span>(x, <span class="hljs-number">0.5</span>, z);
+      wall.<span class="hljs-property">castShadow</span> = wall.<span class="hljs-property">receiveShadow</span> = <span class="hljs-literal">true</span>;
+      scene.<span class="hljs-title function_">add</span>(wall);
+    }
+
+    <span class="hljs-comment">// ---------- shapes: one InstancedMesh per shape, so 4 draw calls for any number of bodies ----------</span>
+    <span class="hljs-keyword">const</span> <span class="hljs-variable constant_">MAX</span> = <span class="hljs-number">1500</span>;                             <span class="hljs-comment">// per shape</span>
+    <span class="hljs-keyword">const</span> <span class="hljs-variable constant_">KINDS</span> = {
+      <span class="hljs-attr">box</span>: { <span class="hljs-attr">geometry</span>: <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">BoxGeometry</span>(<span class="hljs-number">0.8</span>, <span class="hljs-number">0.8</span>, <span class="hljs-number">0.8</span>), <span class="hljs-attr">collider</span>: <span class="hljs-function">() =&gt;</span> <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">ColliderDesc</span>.<span class="hljs-title function_">cuboid</span>(<span class="hljs-number">0.4</span>, <span class="hljs-number">0.4</span>, <span class="hljs-number">0.4</span>) },
+      <span class="hljs-attr">ball</span>: { <span class="hljs-attr">geometry</span>: <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">SphereGeometry</span>(<span class="hljs-number">0.42</span>, <span class="hljs-number">24</span>, <span class="hljs-number">12</span>), <span class="hljs-attr">collider</span>: <span class="hljs-function">() =&gt;</span> <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">ColliderDesc</span>.<span class="hljs-title function_">ball</span>(<span class="hljs-number">0.42</span>) },
+      <span class="hljs-attr">barrel</span>: { <span class="hljs-attr">geometry</span>: <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">CylinderGeometry</span>(<span class="hljs-number">0.34</span>, <span class="hljs-number">0.34</span>, <span class="hljs-number">0.9</span>, <span class="hljs-number">20</span>), <span class="hljs-attr">collider</span>: <span class="hljs-function">() =&gt;</span> <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">ColliderDesc</span>.<span class="hljs-title function_">cylinder</span>(<span class="hljs-number">0.45</span>, <span class="hljs-number">0.34</span>) },
+      <span class="hljs-attr">block</span>: { <span class="hljs-attr">geometry</span>: <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">BoxGeometry</span>(<span class="hljs-number">2.1</span>, <span class="hljs-number">0.42</span>, <span class="hljs-number">0.7</span>), <span class="hljs-attr">collider</span>: <span class="hljs-function">() =&gt;</span> <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">ColliderDesc</span>.<span class="hljs-title function_">cuboid</span>(<span class="hljs-number">1.05</span>, <span class="hljs-number">0.21</span>, <span class="hljs-number">0.35</span>) },
+    };
+    <span class="hljs-keyword">const</span> <span class="hljs-variable constant_">PALETTE</span> = [<span class="hljs-number">0xff6b6b</span>, <span class="hljs-number">0xffd166</span>, <span class="hljs-number">0x06d6a0</span>, <span class="hljs-number">0x4cc9f0</span>, <span class="hljs-number">0x9b8cff</span>, <span class="hljs-number">0xf4a261</span>].<span class="hljs-title function_">map</span>(<span class="hljs-function">(<span class="hljs-params">c</span>) =&gt;</span> <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Color</span>(c));
+    <span class="hljs-keyword">const</span> material = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">MeshStandardMaterial</span>({ <span class="hljs-attr">roughness</span>: <span class="hljs-number">0.45</span> });
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> [name, kind] <span class="hljs-keyword">of</span> <span class="hljs-title class_">Object</span>.<span class="hljs-title function_">entries</span>(<span class="hljs-variable constant_">KINDS</span>)) {
+      kind.<span class="hljs-property">name</span> = name;
+      kind.<span class="hljs-property">items</span> = [];                            <span class="hljs-comment">// item i is drawn by instance i</span>
+      kind.<span class="hljs-property">mesh</span> = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">InstancedMesh</span>(kind.<span class="hljs-property">geometry</span>, material, <span class="hljs-variable constant_">MAX</span>);
+      kind.<span class="hljs-property">mesh</span>.<span class="hljs-property">instanceMatrix</span>.<span class="hljs-title function_">setUsage</span>(<span class="hljs-variable constant_">THREE</span>.<span class="hljs-property">DynamicDrawUsage</span>);
+      kind.<span class="hljs-property">mesh</span>.<span class="hljs-title function_">setColorAt</span>(<span class="hljs-number">0</span>, <span class="hljs-variable constant_">PALETTE</span>[<span class="hljs-number">0</span>]);       <span class="hljs-comment">// creates instanceColor</span>
+      kind.<span class="hljs-property">mesh</span>.<span class="hljs-property">instanceColor</span>.<span class="hljs-title function_">setUsage</span>(<span class="hljs-variable constant_">THREE</span>.<span class="hljs-property">DynamicDrawUsage</span>);
+      kind.<span class="hljs-property">mesh</span>.<span class="hljs-property">count</span> = <span class="hljs-number">0</span>;
+      kind.<span class="hljs-property">mesh</span>.<span class="hljs-property">castShadow</span> = kind.<span class="hljs-property">mesh</span>.<span class="hljs-property">receiveShadow</span> = <span class="hljs-literal">true</span>;
+      kind.<span class="hljs-property">mesh</span>.<span class="hljs-property">frustumCulled</span> = <span class="hljs-literal">false</span>;            <span class="hljs-comment">// instances move everywhere: see Part 7, InstancedMesh and culling</span>
+      scene.<span class="hljs-title function_">add</span>(kind.<span class="hljs-property">mesh</span>);
+    }
+    <span class="hljs-keyword">let</span> bodyCount = <span class="hljs-number">0</span>;
+
+    <span class="hljs-keyword">const</span> params = {
+      <span class="hljs-attr">shape</span>: <span class="hljs-string">&#x27;mix&#x27;</span>, <span class="hljs-attr">clickTo</span>: <span class="hljs-string">&#x27;grab and throw&#x27;</span>, <span class="hljs-attr">rain</span>: <span class="hljs-literal">false</span>,
+      <span class="hljs-attr">gravity</span>: -<span class="hljs-number">9.81</span>, <span class="hljs-attr">bounciness</span>: <span class="hljs-number">0.25</span>, <span class="hljs-attr">timeScale</span>: <span class="hljs-number">1</span>, <span class="hljs-attr">interpolate</span>: <span class="hljs-literal">true</span>, <span class="hljs-attr">showSleeping</span>: <span class="hljs-literal">false</span>,
+      <span class="hljs-title function_">spawn25</span>(<span class="hljs-params"></span>) { <span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">25</span>; i++) <span class="hljs-title function_">spawn</span>(<span class="hljs-title function_">pickKind</span>(), <span class="hljs-title function_">randomDrop</span>()); },
+      <span class="hljs-title function_">tower</span>(<span class="hljs-params"></span>) { <span class="hljs-title function_">buildTower</span>(<span class="hljs-number">0</span>, <span class="hljs-number">0</span>); },
+      explode, reset,
+    };
+
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">pickKind</span>(<span class="hljs-params"></span>) {
+      <span class="hljs-keyword">return</span> params.<span class="hljs-property">shape</span> === <span class="hljs-string">&#x27;mix&#x27;</span> ? [<span class="hljs-string">&#x27;box&#x27;</span>, <span class="hljs-string">&#x27;ball&#x27;</span>, <span class="hljs-string">&#x27;barrel&#x27;</span>, <span class="hljs-string">&#x27;box&#x27;</span>, <span class="hljs-string">&#x27;ball&#x27;</span>][<span class="hljs-title class_">Math</span>.<span class="hljs-title function_">floor</span>(<span class="hljs-title class_">Math</span>.<span class="hljs-title function_">random</span>() * <span class="hljs-number">5</span>)] : params.<span class="hljs-property">shape</span>;
+    }
+    <span class="hljs-keyword">const</span> <span class="hljs-title function_">randomDrop</span> = (<span class="hljs-params"></span>) =&gt; <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>((<span class="hljs-title class_">Math</span>.<span class="hljs-title function_">random</span>() - <span class="hljs-number">0.5</span>) * <span class="hljs-variable constant_">SIZE</span> * <span class="hljs-number">1.4</span>, <span class="hljs-number">8</span> + <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">random</span>() * <span class="hljs-number">6</span>, (<span class="hljs-title class_">Math</span>.<span class="hljs-title function_">random</span>() - <span class="hljs-number">0.5</span>) * <span class="hljs-variable constant_">SIZE</span> * <span class="hljs-number">1.4</span>);
+    <span class="hljs-keyword">const</span> _q = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Quaternion</span>(), _e = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Euler</span>();
+
+    <span class="hljs-comment">// A body is a Rapier rigid body + collider, and an item that remembers its instance and two poses.</span>
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">spawn</span>(<span class="hljs-params">name, position, rotation = _q.setFromEuler(_e.set(<span class="hljs-built_in">Math</span>.random() * <span class="hljs-number">6</span>, <span class="hljs-built_in">Math</span>.random() * <span class="hljs-number">6</span>, <span class="hljs-built_in">Math</span>.random() * <span class="hljs-number">6</span>)), velocity = <span class="hljs-literal">null</span>, density = <span class="hljs-number">1</span></span>) {
+      <span class="hljs-keyword">const</span> kind = <span class="hljs-variable constant_">KINDS</span>[name];
+      <span class="hljs-keyword">if</span> (kind.<span class="hljs-property">items</span>.<span class="hljs-property">length</span> &gt;= <span class="hljs-variable constant_">MAX</span>) <span class="hljs-keyword">return</span> <span class="hljs-literal">null</span>;
+      <span class="hljs-keyword">const</span> desc = <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">RigidBodyDesc</span>.<span class="hljs-title function_">dynamic</span>()
+        .<span class="hljs-title function_">setTranslation</span>(position.<span class="hljs-property">x</span>, position.<span class="hljs-property">y</span>, position.<span class="hljs-property">z</span>)
+        .<span class="hljs-title function_">setRotation</span>({ <span class="hljs-attr">x</span>: rotation.<span class="hljs-property">x</span>, <span class="hljs-attr">y</span>: rotation.<span class="hljs-property">y</span>, <span class="hljs-attr">z</span>: rotation.<span class="hljs-property">z</span>, <span class="hljs-attr">w</span>: rotation.<span class="hljs-property">w</span> })
+        .<span class="hljs-title function_">setAngularDamping</span>(<span class="hljs-number">0.3</span>);
+      <span class="hljs-keyword">if</span> (velocity) desc.<span class="hljs-title function_">setLinvel</span>(velocity.<span class="hljs-property">x</span>, velocity.<span class="hljs-property">y</span>, velocity.<span class="hljs-property">z</span>).<span class="hljs-title function_">setCcdEnabled</span>(<span class="hljs-literal">true</span>);
+      <span class="hljs-keyword">const</span> body = world.<span class="hljs-title function_">createRigidBody</span>(desc);
+      world.<span class="hljs-title function_">createCollider</span>(kind.<span class="hljs-title function_">collider</span>().<span class="hljs-title function_">setRestitution</span>(params.<span class="hljs-property">bounciness</span>).<span class="hljs-title function_">setFriction</span>(<span class="hljs-number">0.7</span>).<span class="hljs-title function_">setDensity</span>(density), body);
+      <span class="hljs-keyword">const</span> item = {
+        kind, body, <span class="hljs-attr">index</span>: kind.<span class="hljs-property">items</span>.<span class="hljs-property">length</span>,
+        <span class="hljs-attr">color</span>: <span class="hljs-variable constant_">PALETTE</span>[<span class="hljs-title class_">Math</span>.<span class="hljs-title function_">floor</span>(<span class="hljs-title class_">Math</span>.<span class="hljs-title function_">random</span>() * <span class="hljs-variable constant_">PALETTE</span>.<span class="hljs-property">length</span>)],
+        <span class="hljs-attr">pos</span>: <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>().<span class="hljs-title function_">copy</span>(position), <span class="hljs-attr">rot</span>: <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Quaternion</span>().<span class="hljs-title function_">copy</span>(rotation),
+        <span class="hljs-attr">prevPos</span>: <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>().<span class="hljs-title function_">copy</span>(position), <span class="hljs-attr">prevRot</span>: <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Quaternion</span>().<span class="hljs-title function_">copy</span>(rotation),
+      };
+      body.<span class="hljs-property">userData</span> = item;                       <span class="hljs-comment">// so a ray hit on a collider leads back to the item</span>
+      kind.<span class="hljs-property">items</span>.<span class="hljs-title function_">push</span>(item);
+      kind.<span class="hljs-property">mesh</span>.<span class="hljs-property">count</span> = kind.<span class="hljs-property">items</span>.<span class="hljs-property">length</span>;
+      bodyCount++;
+      <span class="hljs-keyword">return</span> item;
+    }
+
+    <span class="hljs-comment">// Remove by swapping the last item into the hole: instances stay packed, no reallocation.</span>
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">remove</span>(<span class="hljs-params">item</span>) {
+      <span class="hljs-keyword">const</span> { kind } = item;
+      <span class="hljs-keyword">if</span> (held === item) <span class="hljs-title function_">release</span>();
+      <span class="hljs-keyword">if</span> (hovered === item) hovered = <span class="hljs-literal">null</span>;
+      world.<span class="hljs-title function_">removeRigidBody</span>(item.<span class="hljs-property">body</span>);
+      <span class="hljs-keyword">const</span> last = kind.<span class="hljs-property">items</span>.<span class="hljs-title function_">pop</span>();
+      <span class="hljs-keyword">if</span> (last !== item) { kind.<span class="hljs-property">items</span>[item.<span class="hljs-property">index</span>] = last; last.<span class="hljs-property">index</span> = item.<span class="hljs-property">index</span>; }
+      kind.<span class="hljs-property">mesh</span>.<span class="hljs-property">count</span> = kind.<span class="hljs-property">items</span>.<span class="hljs-property">length</span>;
+      bodyCount--;
+    }
+
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">buildTower</span>(<span class="hljs-params">x, z</span>) {
+      <span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> layer = <span class="hljs-number">0</span>; layer &lt; <span class="hljs-number">12</span>; layer++) <span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">3</span>; i++) {
+        <span class="hljs-keyword">const</span> a = (i - <span class="hljs-number">1</span>) * <span class="hljs-number">0.72</span>, y = <span class="hljs-number">0.21</span> + layer * <span class="hljs-number">0.42</span> + <span class="hljs-number">0.002</span> * layer;
+        <span class="hljs-keyword">const</span> turned = layer % <span class="hljs-number">2</span> === <span class="hljs-number">1</span>;
+        _q.<span class="hljs-title function_">setFromAxisAngle</span>(<span class="hljs-variable constant_">THREE</span>.<span class="hljs-property">Object3D</span>.<span class="hljs-property">DEFAULT_UP</span>, turned ? <span class="hljs-title class_">Math</span>.<span class="hljs-property">PI</span> / <span class="hljs-number">2</span> : <span class="hljs-number">0</span>);
+        <span class="hljs-keyword">const</span> item = <span class="hljs-title function_">spawn</span>(<span class="hljs-string">&#x27;block&#x27;</span>, <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>(turned ? x + a : x, y, turned ? z : z + a), _q);
+        <span class="hljs-keyword">if</span> (item) item.<span class="hljs-property">color</span> = <span class="hljs-variable constant_">PALETTE</span>[(layer + i) % <span class="hljs-variable constant_">PALETTE</span>.<span class="hljs-property">length</span>];
+      }
+    }
+
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">explode</span>(<span class="hljs-params"></span>) {
+      <span class="hljs-keyword">const</span> center = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>(<span class="hljs-number">0</span>, -<span class="hljs-number">1</span>, <span class="hljs-number">0</span>), d = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>();
+      <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> kind <span class="hljs-keyword">of</span> <span class="hljs-title class_">Object</span>.<span class="hljs-title function_">values</span>(<span class="hljs-variable constant_">KINDS</span>)) <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> item <span class="hljs-keyword">of</span> kind.<span class="hljs-property">items</span>) {
+        d.<span class="hljs-title function_">copy</span>(item.<span class="hljs-property">body</span>.<span class="hljs-title function_">translation</span>()).<span class="hljs-title function_">sub</span>(center);
+        <span class="hljs-keyword">const</span> strength = <span class="hljs-number">14</span> / (<span class="hljs-number">1</span> + d.<span class="hljs-title function_">length</span>() * <span class="hljs-number">0.35</span>);
+        d.<span class="hljs-title function_">normalize</span>().<span class="hljs-title function_">multiplyScalar</span>(strength * item.<span class="hljs-property">body</span>.<span class="hljs-title function_">mass</span>());
+        d.<span class="hljs-property">y</span> += <span class="hljs-number">4</span> * item.<span class="hljs-property">body</span>.<span class="hljs-title function_">mass</span>();
+        item.<span class="hljs-property">body</span>.<span class="hljs-title function_">applyImpulse</span>(d, <span class="hljs-literal">true</span>);
+      }
+    }
+
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">reset</span>(<span class="hljs-params"></span>) {
+      <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> kind <span class="hljs-keyword">of</span> <span class="hljs-title class_">Object</span>.<span class="hljs-title function_">values</span>(<span class="hljs-variable constant_">KINDS</span>)) <span class="hljs-keyword">while</span> (kind.<span class="hljs-property">items</span>.<span class="hljs-property">length</span>) <span class="hljs-title function_">remove</span>(kind.<span class="hljs-property">items</span>[kind.<span class="hljs-property">items</span>.<span class="hljs-property">length</span> - <span class="hljs-number">1</span>]);
+      <span class="hljs-title function_">buildTower</span>(<span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+      <span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">40</span>; i++) <span class="hljs-title function_">spawn</span>(<span class="hljs-title function_">pickKind</span>(), <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>(-<span class="hljs-number">6</span> + (i % <span class="hljs-number">8</span>) * <span class="hljs-number">1.1</span> + <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">random</span>() * <span class="hljs-number">0.2</span>, <span class="hljs-number">0.6</span> + <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">floor</span>(i / <span class="hljs-number">8</span>) * <span class="hljs-number">1.1</span>, <span class="hljs-number">4</span> + (i % <span class="hljs-number">3</span>) * <span class="hljs-number">1.4</span>));
+    }
+
+    <span class="hljs-comment">// ---------- pointer: hover, grab and throw, shoot ----------</span>
+    <span class="hljs-keyword">const</span> raycaster = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Raycaster</span>();
+    <span class="hljs-keyword">const</span> pointer = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector2</span>();
+    <span class="hljs-keyword">const</span> ray = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-title class_">Ray</span>({ <span class="hljs-attr">x</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">y</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">z</span>: <span class="hljs-number">0</span> }, { <span class="hljs-attr">x</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">y</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">z</span>: -<span class="hljs-number">1</span> });
+    <span class="hljs-keyword">let</span> hovered = <span class="hljs-literal">null</span>, held = <span class="hljs-literal">null</span>, pointerOver = <span class="hljs-literal">false</span>, pointerDirty = <span class="hljs-literal">false</span>, pickMs = <span class="hljs-number">0</span>;
+    <span class="hljs-keyword">const</span> plane = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Plane</span>(), target = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>(), grabOffset = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>(), tmp = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>();
+
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">setPointer</span>(<span class="hljs-params">event</span>) {
+      <span class="hljs-keyword">const</span> rect = renderer.<span class="hljs-property">domElement</span>.<span class="hljs-title function_">getBoundingClientRect</span>();
+      pointer.<span class="hljs-title function_">set</span>(((event.<span class="hljs-property">clientX</span> - rect.<span class="hljs-property">left</span>) / rect.<span class="hljs-property">width</span>) * <span class="hljs-number">2</span> - <span class="hljs-number">1</span>, -((event.<span class="hljs-property">clientY</span> - rect.<span class="hljs-property">top</span>) / rect.<span class="hljs-property">height</span>) * <span class="hljs-number">2</span> + <span class="hljs-number">1</span>);
+      raycaster.<span class="hljs-title function_">setFromCamera</span>(pointer, camera);
+    }
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">castPointer</span>(<span class="hljs-params"></span>) {                      <span class="hljs-comment">// Rapier&#x27;s ray cast uses its broad phase: cheap for any count</span>
+      <span class="hljs-keyword">const</span> t0 = performance.<span class="hljs-title function_">now</span>();
+      ray.<span class="hljs-property">origin</span> = raycaster.<span class="hljs-property">ray</span>.<span class="hljs-property">origin</span>;
+      ray.<span class="hljs-property">dir</span> = raycaster.<span class="hljs-property">ray</span>.<span class="hljs-property">direction</span>;
+      <span class="hljs-keyword">const</span> hit = world.<span class="hljs-title function_">castRay</span>(ray, <span class="hljs-number">200</span>, <span class="hljs-literal">true</span>, <span class="hljs-variable constant_">RAPIER</span>.<span class="hljs-property">QueryFilterFlags</span>.<span class="hljs-property">ONLY_DYNAMIC</span>);
+      pickMs = performance.<span class="hljs-title function_">now</span>() - t0;
+      <span class="hljs-keyword">return</span> hit ? { <span class="hljs-attr">item</span>: hit.<span class="hljs-property">collider</span>.<span class="hljs-title function_">parent</span>().<span class="hljs-property">userData</span>, <span class="hljs-attr">point</span>: <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>().<span class="hljs-title function_">copy</span>(ray.<span class="hljs-title function_">pointAt</span>(hit.<span class="hljs-property">timeOfImpact</span>)) } : <span class="hljs-literal">null</span>;
+    }
+
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">shoot</span>(<span class="hljs-params"></span>) {
+      <span class="hljs-keyword">const</span> dir = raycaster.<span class="hljs-property">ray</span>.<span class="hljs-property">direction</span>;
+      <span class="hljs-keyword">const</span> start = tmp.<span class="hljs-title function_">copy</span>(camera.<span class="hljs-property">position</span>).<span class="hljs-title function_">addScaledVector</span>(dir, <span class="hljs-number">1.5</span>);
+      <span class="hljs-title function_">spawn</span>(<span class="hljs-string">&#x27;ball&#x27;</span>, start, <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Quaternion</span>(), dir.<span class="hljs-title function_">clone</span>().<span class="hljs-title function_">multiplyScalar</span>(<span class="hljs-number">32</span>), <span class="hljs-number">6</span>);   <span class="hljs-comment">// a heavy cannonball</span>
+    }
+
+    renderer.<span class="hljs-property">domElement</span>.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;pointerdown&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">event</span>) =&gt;</span> {
+      <span class="hljs-title function_">setPointer</span>(event);
+      <span class="hljs-keyword">if</span> (params.<span class="hljs-property">clickTo</span> === <span class="hljs-string">&#x27;shoot balls&#x27;</span> || event.<span class="hljs-property">shiftKey</span>) { <span class="hljs-title function_">shoot</span>(); controls.<span class="hljs-property">enabled</span> = <span class="hljs-literal">false</span>; <span class="hljs-keyword">return</span>; }
+      <span class="hljs-keyword">const</span> hit = <span class="hljs-title function_">castPointer</span>();
+      <span class="hljs-keyword">if</span> (!hit) <span class="hljs-keyword">return</span>;                           <span class="hljs-comment">// empty space: OrbitControls takes it</span>
+      held = hit.<span class="hljs-property">item</span>;
+      plane.<span class="hljs-title function_">setFromNormalAndCoplanarPoint</span>(camera.<span class="hljs-title function_">getWorldDirection</span>(tmp).<span class="hljs-title function_">negate</span>(), hit.<span class="hljs-property">point</span>);
+      grabOffset.<span class="hljs-title function_">copy</span>(held.<span class="hljs-property">body</span>.<span class="hljs-title function_">translation</span>()).<span class="hljs-title function_">sub</span>(hit.<span class="hljs-property">point</span>);
+      target.<span class="hljs-title function_">copy</span>(hit.<span class="hljs-property">point</span>);
+      held.<span class="hljs-property">body</span>.<span class="hljs-title function_">setAngularDamping</span>(<span class="hljs-number">6</span>);
+      controls.<span class="hljs-property">enabled</span> = <span class="hljs-literal">false</span>;
+      renderer.<span class="hljs-property">domElement</span>.<span class="hljs-title function_">setPointerCapture</span>(event.<span class="hljs-property">pointerId</span>);
+    }, { <span class="hljs-attr">capture</span>: <span class="hljs-literal">true</span> });                        <span class="hljs-comment">// runs before OrbitControls&#x27; own pointerdown</span>
+
+    renderer.<span class="hljs-property">domElement</span>.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;pointermove&#x27;</span>, <span class="hljs-function">(<span class="hljs-params">event</span>) =&gt;</span> {
+      <span class="hljs-title function_">setPointer</span>(event);
+      pointerOver = <span class="hljs-literal">true</span>;
+      <span class="hljs-keyword">if</span> (held) raycaster.<span class="hljs-property">ray</span>.<span class="hljs-title function_">intersectPlane</span>(plane, target);
+      <span class="hljs-keyword">else</span> pointerDirty = <span class="hljs-literal">true</span>;                   <span class="hljs-comment">// hover test once per frame, not per event</span>
+    });
+    renderer.<span class="hljs-property">domElement</span>.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;pointerleave&#x27;</span>, <span class="hljs-function">() =&gt;</span> { pointerOver = <span class="hljs-literal">false</span>; pointerDirty = <span class="hljs-literal">true</span>; });
+
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">release</span>(<span class="hljs-params"></span>) {
+      <span class="hljs-keyword">if</span> (held) held.<span class="hljs-property">body</span>.<span class="hljs-title function_">setAngularDamping</span>(<span class="hljs-number">0.3</span>);   <span class="hljs-comment">// keeps its velocity: that is the throw</span>
+      held = <span class="hljs-literal">null</span>;
+      controls.<span class="hljs-property">enabled</span> = <span class="hljs-literal">true</span>;
+    }
+    renderer.<span class="hljs-property">domElement</span>.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;pointerup&#x27;</span>, release);
+    renderer.<span class="hljs-property">domElement</span>.<span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;pointercancel&#x27;</span>, release);
+
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">driveHeld</span>(<span class="hljs-params"></span>) {
+      <span class="hljs-keyword">if</span> (!held) <span class="hljs-keyword">return</span>;
+      tmp.<span class="hljs-title function_">copy</span>(target).<span class="hljs-title function_">add</span>(grabOffset).<span class="hljs-title function_">sub</span>(held.<span class="hljs-property">body</span>.<span class="hljs-title function_">translation</span>()).<span class="hljs-title function_">multiplyScalar</span>(<span class="hljs-number">14</span>);
+      <span class="hljs-keyword">if</span> (tmp.<span class="hljs-title function_">length</span>() &gt; <span class="hljs-number">25</span>) tmp.<span class="hljs-title function_">setLength</span>(<span class="hljs-number">25</span>);
+      held.<span class="hljs-property">body</span>.<span class="hljs-title function_">setLinvel</span>(tmp, <span class="hljs-literal">true</span>);
+    }
+
+    <span class="hljs-comment">// ---------- GUI ----------</span>
+    <span class="hljs-keyword">const</span> gui = <span class="hljs-keyword">new</span> <span class="hljs-title function_">GUI</span>({ <span class="hljs-attr">title</span>: <span class="hljs-string">&#x27;Physics playground&#x27;</span> });
+    <span class="hljs-keyword">const</span> fSpawn = gui.<span class="hljs-title function_">addFolder</span>(<span class="hljs-string">&#x27;Spawn&#x27;</span>);
+    fSpawn.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;shape&#x27;</span>, [<span class="hljs-string">&#x27;mix&#x27;</span>, <span class="hljs-string">&#x27;box&#x27;</span>, <span class="hljs-string">&#x27;ball&#x27;</span>, <span class="hljs-string">&#x27;barrel&#x27;</span>]);
+    fSpawn.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;spawn25&#x27;</span>).<span class="hljs-title function_">name</span>(<span class="hljs-string">&#x27;spawn 25&#x27;</span>);
+    fSpawn.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;rain&#x27;</span>).<span class="hljs-title function_">name</span>(<span class="hljs-string">&#x27;make it rain&#x27;</span>);
+    fSpawn.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;tower&#x27;</span>).<span class="hljs-title function_">name</span>(<span class="hljs-string">&#x27;build a tower&#x27;</span>);
+    gui.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;clickTo&#x27;</span>, [<span class="hljs-string">&#x27;grab and throw&#x27;</span>, <span class="hljs-string">&#x27;shoot balls&#x27;</span>]).<span class="hljs-title function_">name</span>(<span class="hljs-string">&#x27;click to&#x27;</span>);
+    <span class="hljs-keyword">const</span> fWorld = gui.<span class="hljs-title function_">addFolder</span>(<span class="hljs-string">&#x27;World&#x27;</span>);
+    fWorld.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;gravity&#x27;</span>, -<span class="hljs-number">20</span>, <span class="hljs-number">5</span>, <span class="hljs-number">0.1</span>).<span class="hljs-title function_">onChange</span>(<span class="hljs-function">(<span class="hljs-params">g</span>) =&gt;</span> {
+      world.<span class="hljs-property">gravity</span> = { <span class="hljs-attr">x</span>: <span class="hljs-number">0</span>, <span class="hljs-attr">y</span>: g, <span class="hljs-attr">z</span>: <span class="hljs-number">0</span> };
+      world.<span class="hljs-title function_">forEachRigidBody</span>(<span class="hljs-function">(<span class="hljs-params">b</span>) =&gt;</span> b.<span class="hljs-title function_">wakeUp</span>());  <span class="hljs-comment">// sleeping bodies would not notice</span>
+    });
+    fWorld.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;bounciness&#x27;</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0.05</span>).<span class="hljs-title function_">name</span>(<span class="hljs-string">&#x27;restitution&#x27;</span>).<span class="hljs-title function_">onChange</span>(<span class="hljs-function">(<span class="hljs-params">r</span>) =&gt;</span> world.<span class="hljs-title function_">forEachCollider</span>(<span class="hljs-function">(<span class="hljs-params">c</span>) =&gt;</span> c.<span class="hljs-title function_">setRestitution</span>(r)));
+    fWorld.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;timeScale&#x27;</span>, <span class="hljs-number">0.1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0.05</span>).<span class="hljs-title function_">name</span>(<span class="hljs-string">&#x27;time scale&#x27;</span>);
+    fWorld.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;interpolate&#x27;</span>).<span class="hljs-title function_">name</span>(<span class="hljs-string">&#x27;interpolation&#x27;</span>);
+    fWorld.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;showSleeping&#x27;</span>).<span class="hljs-title function_">name</span>(<span class="hljs-string">&#x27;tint sleeping&#x27;</span>);
+    <span class="hljs-keyword">if</span> (innerWidth &lt; <span class="hljs-number">700</span>) { fWorld.<span class="hljs-title function_">close</span>(); fSpawn.<span class="hljs-title function_">close</span>(); }
+    gui.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;explode&#x27;</span>).<span class="hljs-title function_">name</span>(<span class="hljs-string">&#x27;💥 explode&#x27;</span>);
+    gui.<span class="hljs-title function_">add</span>(params, <span class="hljs-string">&#x27;reset&#x27;</span>);
+
+    <span class="hljs-comment">// ---------- the loop: fixed steps, interpolated drawing ----------</span>
+    <span class="hljs-keyword">const</span> <span class="hljs-variable constant_">STEP</span> = <span class="hljs-number">1</span> / <span class="hljs-number">60</span>;
+    <span class="hljs-keyword">let</span> accumulator = <span class="hljs-number">0</span>, steps = <span class="hljs-number">0</span>, stepMs = <span class="hljs-number">0</span>, rainTimer = <span class="hljs-number">0</span>;
+    <span class="hljs-keyword">const</span> matrix = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Matrix4</span>(), one = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>(<span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>), p = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Vector3</span>(), r = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Quaternion</span>();
+    <span class="hljs-keyword">const</span> <span class="hljs-variable constant_">HOVER</span> = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Color</span>(<span class="hljs-number">0xffffff</span>), <span class="hljs-variable constant_">HELD</span> = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Color</span>(<span class="hljs-number">0xffd166</span>), color = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Color</span>();
+
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">physicsStep</span>(<span class="hljs-params"></span>) {
+      <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> kind <span class="hljs-keyword">of</span> <span class="hljs-title class_">Object</span>.<span class="hljs-title function_">values</span>(<span class="hljs-variable constant_">KINDS</span>)) <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> item <span class="hljs-keyword">of</span> kind.<span class="hljs-property">items</span>) { item.<span class="hljs-property">prevPos</span>.<span class="hljs-title function_">copy</span>(item.<span class="hljs-property">pos</span>); item.<span class="hljs-property">prevRot</span>.<span class="hljs-title function_">copy</span>(item.<span class="hljs-property">rot</span>); }
+      <span class="hljs-title function_">driveHeld</span>();
+      <span class="hljs-keyword">const</span> t0 = performance.<span class="hljs-title function_">now</span>();
+      world.<span class="hljs-title function_">step</span>();
+      stepMs = stepMs * <span class="hljs-number">0.95</span> + (performance.<span class="hljs-title function_">now</span>() - t0) * <span class="hljs-number">0.05</span>;
+      <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> kind <span class="hljs-keyword">of</span> <span class="hljs-title class_">Object</span>.<span class="hljs-title function_">values</span>(<span class="hljs-variable constant_">KINDS</span>)) {
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> i = kind.<span class="hljs-property">items</span>.<span class="hljs-property">length</span> - <span class="hljs-number">1</span>; i &gt;= <span class="hljs-number">0</span>; i--) {
+          <span class="hljs-keyword">const</span> item = kind.<span class="hljs-property">items</span>[i];
+          item.<span class="hljs-property">pos</span>.<span class="hljs-title function_">copy</span>(item.<span class="hljs-property">body</span>.<span class="hljs-title function_">translation</span>());
+          item.<span class="hljs-property">rot</span>.<span class="hljs-title function_">copy</span>(item.<span class="hljs-property">body</span>.<span class="hljs-title function_">rotation</span>());
+          <span class="hljs-keyword">if</span> (item.<span class="hljs-property">pos</span>.<span class="hljs-property">y</span> &lt; -<span class="hljs-number">20</span>) <span class="hljs-title function_">remove</span>(item);     <span class="hljs-comment">// fell out of the arena</span>
+        }
+      }
+    }
+
+    <span class="hljs-keyword">function</span> <span class="hljs-title function_">frame</span>(<span class="hljs-params">dt</span>) {
+      accumulator += <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">min</span>(dt, <span class="hljs-number">0.1</span>) * params.<span class="hljs-property">timeScale</span>;
+      steps = <span class="hljs-number">0</span>;
+      <span class="hljs-keyword">while</span> (accumulator &gt;= <span class="hljs-variable constant_">STEP</span> &amp;&amp; steps &lt; <span class="hljs-number">4</span>) { <span class="hljs-title function_">physicsStep</span>(); accumulator -= <span class="hljs-variable constant_">STEP</span>; steps++; }
+      <span class="hljs-keyword">if</span> (steps === <span class="hljs-number">4</span>) accumulator = <span class="hljs-number">0</span>;
+      <span class="hljs-keyword">const</span> alpha = params.<span class="hljs-property">interpolate</span> ? accumulator / <span class="hljs-variable constant_">STEP</span> : <span class="hljs-number">1</span>;
+
+      <span class="hljs-keyword">if</span> (params.<span class="hljs-property">rain</span> &amp;&amp; (rainTimer += dt) &gt; <span class="hljs-number">0.06</span>) { rainTimer = <span class="hljs-number">0</span>; <span class="hljs-title function_">spawn</span>(<span class="hljs-title function_">pickKind</span>(), <span class="hljs-title function_">randomDrop</span>()); }
+      <span class="hljs-keyword">if</span> (pointerDirty &amp;&amp; !held) { hovered = pointerOver ? <span class="hljs-title function_">castPointer</span>()?.<span class="hljs-property">item</span> || <span class="hljs-literal">null</span> : <span class="hljs-literal">null</span>; pointerDirty = <span class="hljs-literal">false</span>; }
+      renderer.<span class="hljs-property">domElement</span>.<span class="hljs-property">style</span>.<span class="hljs-property">cursor</span> = held ? <span class="hljs-string">&#x27;grabbing&#x27;</span> : hovered ? <span class="hljs-string">&#x27;grab&#x27;</span> : <span class="hljs-string">&#x27;auto&#x27;</span>;
+
+      <span class="hljs-keyword">let</span> awake = <span class="hljs-number">0</span>;
+      <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> kind <span class="hljs-keyword">of</span> <span class="hljs-title class_">Object</span>.<span class="hljs-title function_">values</span>(<span class="hljs-variable constant_">KINDS</span>)) {
+        <span class="hljs-keyword">const</span> { mesh, items } = kind;
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> i = <span class="hljs-number">0</span>; i &lt; items.<span class="hljs-property">length</span>; i++) {
+          <span class="hljs-keyword">const</span> item = items[i];
+          p.<span class="hljs-title function_">lerpVectors</span>(item.<span class="hljs-property">prevPos</span>, item.<span class="hljs-property">pos</span>, alpha);
+          r.<span class="hljs-title function_">slerpQuaternions</span>(item.<span class="hljs-property">prevRot</span>, item.<span class="hljs-property">rot</span>, alpha);
+          mesh.<span class="hljs-title function_">setMatrixAt</span>(i, matrix.<span class="hljs-title function_">compose</span>(p, r, one));
+          <span class="hljs-keyword">const</span> sleeping = item.<span class="hljs-property">body</span>.<span class="hljs-title function_">isSleeping</span>();
+          <span class="hljs-keyword">if</span> (!sleeping) awake++;
+          <span class="hljs-keyword">if</span> (item === held) color.<span class="hljs-title function_">copy</span>(<span class="hljs-variable constant_">HELD</span>);
+          <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (item === hovered) color.<span class="hljs-title function_">copy</span>(item.<span class="hljs-property">color</span>).<span class="hljs-title function_">lerp</span>(<span class="hljs-variable constant_">HOVER</span>, <span class="hljs-number">0.55</span>);
+          <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (params.<span class="hljs-property">showSleeping</span> &amp;&amp; sleeping) color.<span class="hljs-title function_">copy</span>(item.<span class="hljs-property">color</span>).<span class="hljs-title function_">multiplyScalar</span>(<span class="hljs-number">0.3</span>);
+          <span class="hljs-keyword">else</span> color.<span class="hljs-title function_">copy</span>(item.<span class="hljs-property">color</span>);
+          mesh.<span class="hljs-title function_">setColorAt</span>(i, color);
+        }
+        mesh.<span class="hljs-property">instanceMatrix</span>.<span class="hljs-property">needsUpdate</span> = <span class="hljs-literal">true</span>;
+        mesh.<span class="hljs-property">instanceColor</span>.<span class="hljs-property">needsUpdate</span> = <span class="hljs-literal">true</span>;
+      }
+
+      controls.<span class="hljs-title function_">update</span>();
+      renderer.<span class="hljs-title function_">render</span>(scene, camera);
+      status.<span class="hljs-property">innerHTML</span> =
+        <span class="hljs-string">`&lt;b&gt;Physics playground&lt;/b&gt;  Rapier <span class="hljs-subst">${RAPIER.version()}</span>\n`</span> +
+        <span class="hljs-string">`bodies     <span class="hljs-subst">${bodyCount}</span>  (<span class="hljs-subst">${awake}</span> awake)\n`</span> +
+        <span class="hljs-string">`physics    <span class="hljs-subst">${stepMs.toFixed(<span class="hljs-number">2</span>)}</span> ms per step, <span class="hljs-subst">${steps}</span> step<span class="hljs-subst">${steps === <span class="hljs-number">1</span> ? <span class="hljs-string">&#x27;&#x27;</span> : <span class="hljs-string">&#x27;s&#x27;</span>}</span> this frame\n`</span> +
+        <span class="hljs-string">`picking    <span class="hljs-subst">${pickMs.toFixed(<span class="hljs-number">3</span>)}</span> ms (world.castRay)\n`</span> +
+        <span class="hljs-string">`draw calls <span class="hljs-subst">${renderer.info.render.calls}</span>`</span>;
+    }
+
+    <span class="hljs-title function_">addEventListener</span>(<span class="hljs-string">&#x27;resize&#x27;</span>, <span class="hljs-function">() =&gt;</span> {
+      camera.<span class="hljs-property">aspect</span> = innerWidth / innerHeight;
+      camera.<span class="hljs-title function_">updateProjectionMatrix</span>();
+      renderer.<span class="hljs-title function_">setSize</span>(innerWidth, innerHeight);
+    });
+
+    <span class="hljs-title function_">reset</span>();
+    <span class="hljs-keyword">const</span> timer = <span class="hljs-keyword">new</span> <span class="hljs-variable constant_">THREE</span>.<span class="hljs-title class_">Timer</span>();
+    timer.<span class="hljs-title function_">connect</span>(<span class="hljs-variable language_">document</span>);
+    renderer.<span class="hljs-title function_">setAnimationLoop</span>(<span class="hljs-function">(<span class="hljs-params">time</span>) =&gt;</span> {
+      timer.<span class="hljs-title function_">update</span>(time);
+      <span class="hljs-title function_">frame</span>(timer.<span class="hljs-title function_">getDelta</span>());
+    });
+  </span><span class="hljs-tag">&lt;/<span class="hljs-name">script</span>&gt;</span>
+<span class="hljs-tag">&lt;/<span class="hljs-name">body</span>&gt;</span>
+<span class="hljs-tag">&lt;/<span class="hljs-name">html</span>&gt;</span>
+</code></pre>
+<p>The step-by-step versions are in the repo too: <a href="/3d-tutorial/demos/part-8/step-1.html">step-1.html</a> (Raycaster, hover, click and layers), <a href="/3d-tutorial/demos/part-8/step-2.html">step-2.html</a> (instanceId), <a href="/3d-tutorial/demos/part-8/step-3.html">step-3.html</a> (DragControls and a manual drag), <a href="/3d-tutorial/demos/part-8/step-4.html">step-4.html</a> (a Rapier world), <a href="/3d-tutorial/demos/part-8/step-5.html">step-5.html</a> (fixed timestep and interpolation) and <a href="/3d-tutorial/demos/part-8/step-6.html">step-6.html</a> (grab and throw).</p>
+<h2>A few things to try</h2>
+<ul>
+<li>In step 1, double-click to select instead of single-click, and add a <code>dblclick</code> listener that flies the camera to the hit object: animate <code>controls.target</code> toward <code>hit.object.position</code>.</li>
+<li>In step 2, switch to 40,000 cubes, then pick against a plain <code>BoxGeometry</code> proxy the size of the whole field first, and only raycast the instances when the proxy is hit.</li>
+<li>In step 3, snap the dragged crate to the grid: <code>Math.round(x)</code> on release.</li>
+<li>In step 4, give every collider <code>.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS)</code>, create <code>const events = new RAPIER.EventQueue(true)</code>, call <code>world.step(events)</code>, and play a sound in <code>events.drainCollisionEvents((h1, h2, started) =&gt; …)</code> when two bodies start touching.</li>
+<li>In step 5, set the physics rate to 120 Hz and the time scale to 0.1. How many steps does a frame run now?</li>
+<li>In step 6, replace the velocity spring with a <code>RAPIER.JointData.spring</code> between the held body and a kinematic body that follows the pointer, and compare the feel.</li>
+<li>In the playground, set gravity to +1 and watch the pile float up to... nothing. Then build a ceiling.</li>
+<li>Make it rain until the &quot;physics&quot; line passes 10 ms, and watch the &quot;awake&quot; count fall as the pile settles.</li>
+</ul>
+<h2>The series, wrapped up</h2>
+<p>That is the end of &quot;Three.js from Scratch&quot;. Eight parts ago we had a black canvas. Here is the whole road:</p>
+<ol>
+<li><a href="/3d-tutorial/part-1-first-scene/">Your First Scene</a>: scene, camera, renderer, lights, the animation loop and <code>OrbitControls</code>. The skeleton of every demo since.</li>
+<li><a href="/3d-tutorial/part-2-geometry-materials-textures/">Geometry, Materials and Textures</a>: what is inside a <code>BufferGeometry</code>, how physically based materials turn light into colour, UVs, colour spaces and texture maps.</li>
+<li><a href="/3d-tutorial/part-3-models-shadows-environment/">Models, Light and Shadows</a>: loading glTF models, animation, HDR environment light, tone mapping and shadow maps.</li>
+<li><a href="/3d-tutorial/part-4-shaders/">Your First Shaders</a>: <code>ShaderMaterial</code>, GLSL, uniforms and varyings, displacement, noise and a fresnel rim.</li>
+<li><a href="/3d-tutorial/part-5-webgpu-tsl/">WebGPU and TSL</a>: <code>WebGPURenderer</code>, node materials, the TSL shading language and compute shaders with 40,000 particles.</li>
+<li><a href="/3d-tutorial/part-6-post-processing/">Post-Processing and Bloom</a>: render targets, <code>EffectComposer</code>, bloom, anti-aliasing, and the same chain as TSL nodes.</li>
+<li><a href="/3d-tutorial/part-7-performance/">Faster Frames</a>: measuring a frame, draw calls, <code>InstancedMesh</code> and <code>BatchedMesh</code>, LOD, budgets, <code>dispose()</code> and render on demand.</li>
+<li><strong>Grab, Throw, Collide</strong> (this part): picking, instances, dragging, Rapier physics, a fixed timestep and throwing things.</li>
+</ol>
+<p>If you followed along, you now know what every line of a typical three.js app does, why it is there, and what to look at when it is slow or wrong. That was the point: from &quot;it renders&quot; to &quot;I know why it renders like that&quot;.</p>
+<p><strong>What to learn next.</strong> A few directions, depending on what you want to build:</p>
+<ul>
+<li><strong>The official examples and docs.</strong> <a href="https://threejs.org/examples/" target="_blank" rel="noopener">threejs.org/examples</a> has hundreds of small, readable demos, and with this series behind you, you can read their source. Pick one a week and take it apart.</li>
+<li><strong>React.</strong> If your app is in React, <a href="https://r3f.docs.pmnd.rs/" target="_blank" rel="noopener">React Three Fiber</a> puts the scene graph in JSX, and <code>@react-three/rapier</code> wraps everything from steps 4 to 6 in components.</li>
+<li><strong>Assets.</strong> Real projects live or die by their models. Learn Blender's glTF export and <a href="https://gltf-transform.dev/" target="_blank" rel="noopener">glTF-Transform</a> to compress meshes and textures (Draco, meshopt, KTX2, all from Parts 3 and 7).</li>
+<li><strong>Shaders, deeper.</strong> <a href="https://thebookofshaders.com/" target="_blank" rel="noopener">The Book of Shaders</a> for fragment-shader art, and TSL from Part 5 for anything that should run on WebGPU and WebGL.</li>
+<li><strong>Fast picking and collisions.</strong> <a href="https://github.com/gkjohnson/three-mesh-bvh" target="_blank" rel="noopener">three-mesh-bvh</a> for raycasting and spatial queries against big meshes.</li>
+<li><strong>XR.</strong> <code>renderer.xr</code> and the WebXR examples: everything here works in a headset, and the controllers are just more rays.</li>
+<li><strong>Physics, deeper.</strong> The <a href="https://rapier.rs/docs/" target="_blank" rel="noopener">Rapier docs</a> cover joints, character controllers, vehicles and collision groups.</li>
+</ul>
+<p><strong>Thank you.</strong> Thank you for reading, for trying the demos, and for every question and comment along the way. One reader's question on X shaped the WebGPU part. The code is MIT-licensed and on <a href="https://github.com/iodiot/3d-tutorial" target="_blank" rel="noopener">GitHub</a>, so take the demos and build something with them. If you do, I would love to see it.</p>
+<p>Build something you can throw. See you around.</p>
+</div>
+  <nav class="pager"><a href="/3d-tutorial/part-7-performance/">← Part 7: Faster Frames</a><a href="/3d-tutorial/">All parts →</a></nav>
+  <aside class="support" aria-label="Support the series">
+  <p>If this saved you an hour, a coffee keeps the series going ☕</p>
+  <div class="support-links"><a class="support-img" href="https://buymeacoffee.com/iodiot" target="_blank" rel="noopener" title="Buy Me a Coffee"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" style="height:50px;width:181px" loading="lazy"></a><a class="btn" href="https://github.com/sponsors/iodiot" target="_blank" rel="noopener" title="GitHub Sponsors">GitHub Sponsors</a></div>
+</aside>
+</article>
+</main>
+<footer class="foot"><p>© Mike Smahin · <a href="https://github.com/iodiot/3d-tutorial" target="_blank" rel="noopener">source on GitHub</a></p></footer>
+<script data-goatcounter="https://iodiot.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</body>
+</html>

@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Part 8 · Physics playground</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0d1017; overflow: hidden; }
+    canvas { display: block; }
+    .panel { position: absolute; left: 12px; top: 12px; max-width: calc(100% - 48px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #e7eaf0; background: rgba(18, 21, 29, .85); border: 1px solid #3a4258; border-radius: 8px; padding: 8px 11px; white-space: pre; overflow: hidden; pointer-events: none; }
+    .panel b { color: #ffd166; font-weight: 600; }
+    .hint { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 120px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #9aa3b5; pointer-events: none; background: rgba(13, 16, 23, .75); padding: 2px 7px; border-radius: 5px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+        "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="status" class="panel">Loading Rapier…</div>
+  <div class="hint">Grab anything and throw it · drag empty space to orbit · Shift+click (or "click to: shoot") fires a ball</div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+    import RAPIER from '@dimforge/rapier3d-compat';
+
+    await RAPIER.init();
+
+    // ---------- renderer, scene, camera ----------
+    const status = document.getElementById('status');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1017);
+    scene.fog = new THREE.Fog(0x0d1017, 35, 70);
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 150);
+    camera.position.set(-9, 9, 17);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 1.8, 0);
+    controls.maxPolarAngle = Math.PI * 0.48;      // stay above the floor
+
+    scene.add(new THREE.HemisphereLight(0xc4d6ff, 0x2a2420, 1.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.6);
+    sun.position.set(8, 16, 6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = sun.shadow.camera.bottom = -13;
+    sun.shadow.camera.right = sun.shadow.camera.top = 13;
+    sun.shadow.camera.far = 50;
+    sun.shadow.bias = -0.0004;
+    scene.add(sun);
+
+    // ---------- the physics world and the arena ----------
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const SIZE = 11;                              // half the arena width
+    const arena = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    world.createCollider(RAPIER.ColliderDesc.cuboid(SIZE, 0.25, SIZE).setTranslation(0, -0.25, 0).setFriction(0.8), arena);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(SIZE * 2, 0.5, SIZE * 2), new THREE.MeshStandardMaterial({ color: 0x1b202b, roughness: 1 }));
+    floor.position.y = -0.25;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    const grid = new THREE.GridHelper(SIZE * 2, SIZE * 2, 0x2c3344, 0x222837);
+    grid.position.y = 0.002;
+    scene.add(grid);
+    const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x3a4258, roughness: 0.8 });
+    for (const [x, z, hx, hz] of [[0, -SIZE, SIZE, 0.2], [0, SIZE, SIZE, 0.2], [-SIZE, 0, 0.2, SIZE], [SIZE, 0, 0.2, SIZE]]) {
+      world.createCollider(RAPIER.ColliderDesc.cuboid(hx, 0.5, hz).setTranslation(x, 0.5, z), arena);
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(hx * 2, 1, hz * 2), wallMaterial);
+      wall.position.set(x, 0.5, z);
+      wall.castShadow = wall.receiveShadow = true;
+      scene.add(wall);
+    }
+
+    // ---------- shapes: one InstancedMesh per shape, so 4 draw calls for any number of bodies ----------
+    const MAX = 1500;                             // per shape
+    const KINDS = {
+      box: { geometry: new THREE.BoxGeometry(0.8, 0.8, 0.8), collider: () => RAPIER.ColliderDesc.cuboid(0.4, 0.4, 0.4) },
+      ball: { geometry: new THREE.SphereGeometry(0.42, 24, 12), collider: () => RAPIER.ColliderDesc.ball(0.42) },
+      barrel: { geometry: new THREE.CylinderGeometry(0.34, 0.34, 0.9, 20), collider: () => RAPIER.ColliderDesc.cylinder(0.45, 0.34) },
+      block: { geometry: new THREE.BoxGeometry(2.1, 0.42, 0.7), collider: () => RAPIER.ColliderDesc.cuboid(1.05, 0.21, 0.35) },
+    };
+    const PALETTE = [0xff6b6b, 0xffd166, 0x06d6a0, 0x4cc9f0, 0x9b8cff, 0xf4a261].map((c) => new THREE.Color(c));
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.45 });
+    for (const [name, kind] of Object.entries(KINDS)) {
+      kind.name = name;
+      kind.items = [];                            // item i is drawn by instance i
+      kind.mesh = new THREE.InstancedMesh(kind.geometry, material, MAX);
+      kind.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      kind.mesh.setColorAt(0, PALETTE[0]);       // creates instanceColor
+      kind.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      kind.mesh.count = 0;
+      kind.mesh.castShadow = kind.mesh.receiveShadow = true;
+      kind.mesh.frustumCulled = false;            // instances move everywhere: see Part 7, InstancedMesh and culling
+      scene.add(kind.mesh);
+    }
+    let bodyCount = 0;
+
+    const params = {
+      shape: 'mix', clickTo: 'grab and throw', rain: false,
+      gravity: -9.81, bounciness: 0.25, timeScale: 1, interpolate: true, showSleeping: false,
+      spawn25() { for (let i = 0; i < 25; i++) spawn(pickKind(), randomDrop()); },
+      tower() { buildTower(0, 0); },
+      explode, reset,
+    };
+
+    function pickKind() {
+      return params.shape === 'mix' ? ['box', 'ball', 'barrel', 'box', 'ball'][Math.floor(Math.random() * 5)] : params.shape;
+    }
+    const randomDrop = () => new THREE.Vector3((Math.random() - 0.5) * SIZE * 1.4, 8 + Math.random() * 6, (Math.random() - 0.5) * SIZE * 1.4);
+    const _q = new THREE.Quaternion(), _e = new THREE.Euler();
+
+    // A body is a Rapier rigid body + collider, and an item that remembers its instance and two poses.
+    function spawn(name, position, rotation = _q.setFromEuler(_e.set(Math.random() * 6, Math.random() * 6, Math.random() * 6)), velocity = null, density = 1) {
+      const kind = KINDS[name];
+      if (kind.items.length >= MAX) return null;
+      const desc = RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(position.x, position.y, position.z)
+        .setRotation({ x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w })
+        .setAngularDamping(0.3);
+      if (velocity) desc.setLinvel(velocity.x, velocity.y, velocity.z).setCcdEnabled(true);
+      const body = world.createRigidBody(desc);
+      world.createCollider(kind.collider().setRestitution(params.bounciness).setFriction(0.7).setDensity(density), body);
+      const item = {
+        kind, body, index: kind.items.length,
+        color: PALETTE[Math.floor(Math.random() * PALETTE.length)],
+        pos: new THREE.Vector3().copy(position), rot: new THREE.Quaternion().copy(rotation),
+        prevPos: new THREE.Vector3().copy(position), prevRot: new THREE.Quaternion().copy(rotation),
+      };
+      body.userData = item;                       // so a ray hit on a collider leads back to the item
+      kind.items.push(item);
+      kind.mesh.count = kind.items.length;
+      bodyCount++;
+      return item;
+    }
+
+    // Remove by swapping the last item into the hole: instances stay packed, no reallocation.
+    function remove(item) {
+      const { kind } = item;
+      if (held === item) release();
+      if (hovered === item) hovered = null;
+      world.removeRigidBody(item.body);
+      const last = kind.items.pop();
+      if (last !== item) { kind.items[item.index] = last; last.index = item.index; }
+      kind.mesh.count = kind.items.length;
+      bodyCount--;
+    }
+
+    function buildTower(x, z) {
+      for (let layer = 0; layer < 12; layer++) for (let i = 0; i < 3; i++) {
+        const a = (i - 1) * 0.72, y = 0.21 + layer * 0.42 + 0.002 * layer;
+        const turned = layer % 2 === 1;
+        _q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, turned ? Math.PI / 2 : 0);
+        const item = spawn('block', new THREE.Vector3(turned ? x + a : x, y, turned ? z : z + a), _q);
+        if (item) item.color = PALETTE[(layer + i) % PALETTE.length];
+      }
+    }
+
+    function explode() {
+      const center = new THREE.Vector3(0, -1, 0), d = new THREE.Vector3();
+      for (const kind of Object.values(KINDS)) for (const item of kind.items) {
+        d.copy(item.body.translation()).sub(center);
+        const strength = 14 / (1 + d.length() * 0.35);
+        d.normalize().multiplyScalar(strength * item.body.mass());
+        d.y += 4 * item.body.mass();
+        item.body.applyImpulse(d, true);
+      }
+    }
+
+    function reset() {
+      for (const kind of Object.values(KINDS)) while (kind.items.length) remove(kind.items[kind.items.length - 1]);
+      buildTower(0, 0);
+      for (let i = 0; i < 40; i++) spawn(pickKind(), new THREE.Vector3(-6 + (i % 8) * 1.1 + Math.random() * 0.2, 0.6 + Math.floor(i / 8) * 1.1, 4 + (i % 3) * 1.4));
+    }
+
+    // ---------- pointer: hover, grab and throw, shoot ----------
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
+    let hovered = null, held = null, pointerOver = false, pointerDirty = false, pickMs = 0;
+    const plane = new THREE.Plane(), target = new THREE.Vector3(), grabOffset = new THREE.Vector3(), tmp = new THREE.Vector3();
+
+    function setPointer(event) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(pointer, camera);
+    }
+    function castPointer() {                      // Rapier's ray cast uses its broad phase: cheap for any count
+      const t0 = performance.now();
+      ray.origin = raycaster.ray.origin;
+      ray.dir = raycaster.ray.direction;
+      const hit = world.castRay(ray, 200, true, RAPIER.QueryFilterFlags.ONLY_DYNAMIC);
+      pickMs = performance.now() - t0;
+      return hit ? { item: hit.collider.parent().userData, point: new THREE.Vector3().copy(ray.pointAt(hit.timeOfImpact)) } : null;
+    }
+
+    function shoot() {
+      const dir = raycaster.ray.direction;
+      const start = tmp.copy(camera.position).addScaledVector(dir, 1.5);
+      spawn('ball', start, new THREE.Quaternion(), dir.clone().multiplyScalar(32), 6);   // a heavy cannonball
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (event) => {
+      setPointer(event);
+      if (params.clickTo === 'shoot balls' || event.shiftKey) { shoot(); controls.enabled = false; return; }
+      const hit = castPointer();
+      if (!hit) return;                           // empty space: OrbitControls takes it
+      held = hit.item;
+      plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(tmp).negate(), hit.point);
+      grabOffset.copy(held.body.translation()).sub(hit.point);
+      target.copy(hit.point);
+      held.body.setAngularDamping(6);
+      controls.enabled = false;
+      renderer.domElement.setPointerCapture(event.pointerId);
+    }, { capture: true });                        // runs before OrbitControls' own pointerdown
+
+    renderer.domElement.addEventListener('pointermove', (event) => {
+      setPointer(event);
+      pointerOver = true;
+      if (held) raycaster.ray.intersectPlane(plane, target);
+      else pointerDirty = true;                   // hover test once per frame, not per event
+    });
+    renderer.domElement.addEventListener('pointerleave', () => { pointerOver = false; pointerDirty = true; });
+
+    function release() {
+      if (held) held.body.setAngularDamping(0.3);   // keeps its velocity: that is the throw
+      held = null;
+      controls.enabled = true;
+    }
+    renderer.domElement.addEventListener('pointerup', release);
+    renderer.domElement.addEventListener('pointercancel', release);
+
+    function driveHeld() {
+      if (!held) return;
+      tmp.copy(target).add(grabOffset).sub(held.body.translation()).multiplyScalar(14);
+      if (tmp.length() > 25) tmp.setLength(25);
+      held.body.setLinvel(tmp, true);
+    }
+
+    // ---------- GUI ----------
+    const gui = new GUI({ title: 'Physics playground' });
+    const fSpawn = gui.addFolder('Spawn');
+    fSpawn.add(params, 'shape', ['mix', 'box', 'ball', 'barrel']);
+    fSpawn.add(params, 'spawn25').name('spawn 25');
+    fSpawn.add(params, 'rain').name('make it rain');
+    fSpawn.add(params, 'tower').name('build a tower');
+    gui.add(params, 'clickTo', ['grab and throw', 'shoot balls']).name('click to');
+    const fWorld = gui.addFolder('World');
+    fWorld.add(params, 'gravity', -20, 5, 0.1).onChange((g) => {
+      world.gravity = { x: 0, y: g, z: 0 };
+      world.forEachRigidBody((b) => b.wakeUp());  // sleeping bodies would not notice
+    });
+    fWorld.add(params, 'bounciness', 0, 1, 0.05).name('restitution').onChange((r) => world.forEachCollider((c) => c.setRestitution(r)));
+    fWorld.add(params, 'timeScale', 0.1, 1, 0.05).name('time scale');
+    fWorld.add(params, 'interpolate').name('interpolation');
+    fWorld.add(params, 'showSleeping').name('tint sleeping');
+    if (innerWidth < 700) { fWorld.close(); fSpawn.close(); }
+    gui.add(params, 'explode').name('💥 explode');
+    gui.add(params, 'reset');
+
+    // ---------- the loop: fixed steps, interpolated drawing ----------
+    const STEP = 1 / 60;
+    let accumulator = 0, steps = 0, stepMs = 0, rainTimer = 0;
+    const matrix = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), r = new THREE.Quaternion();
+    const HOVER = new THREE.Color(0xffffff), HELD = new THREE.Color(0xffd166), color = new THREE.Color();
+
+    function physicsStep() {
+      for (const kind of Object.values(KINDS)) for (const item of kind.items) { item.prevPos.copy(item.pos); item.prevRot.copy(item.rot); }
+      driveHeld();
+      const t0 = performance.now();
+      world.step();
+      stepMs = stepMs * 0.95 + (performance.now() - t0) * 0.05;
+      for (const kind of Object.values(KINDS)) {
+        for (let i = kind.items.length - 1; i >= 0; i--) {
+          const item = kind.items[i];
+          item.pos.copy(item.body.translation());
+          item.rot.copy(item.body.rotation());
+          if (item.pos.y < -20) remove(item);     // fell out of the arena
+        }
+      }
+    }
+
+    function frame(dt) {
+      accumulator += Math.min(dt, 0.1) * params.timeScale;
+      steps = 0;
+      while (accumulator >= STEP && steps < 4) { physicsStep(); accumulator -= STEP; steps++; }
+      if (steps === 4) accumulator = 0;
+      const alpha = params.interpolate ? accumulator / STEP : 1;
+
+      if (params.rain && (rainTimer += dt) > 0.06) { rainTimer = 0; spawn(pickKind(), randomDrop()); }
+      if (pointerDirty && !held) { hovered = pointerOver ? castPointer()?.item || null : null; pointerDirty = false; }
+      renderer.domElement.style.cursor = held ? 'grabbing' : hovered ? 'grab' : 'auto';
+
+      let awake = 0;
+      for (const kind of Object.values(KINDS)) {
+        const { mesh, items } = kind;
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          p.lerpVectors(item.prevPos, item.pos, alpha);
+          r.slerpQuaternions(item.prevRot, item.rot, alpha);
+          mesh.setMatrixAt(i, matrix.compose(p, r, one));
+          const sleeping = item.body.isSleeping();
+          if (!sleeping) awake++;
+          if (item === held) color.copy(HELD);
+          else if (item === hovered) color.copy(item.color).lerp(HOVER, 0.55);
+          else if (params.showSleeping && sleeping) color.copy(item.color).multiplyScalar(0.3);
+          else color.copy(item.color);
+          mesh.setColorAt(i, color);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.instanceColor.needsUpdate = true;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+      status.innerHTML =
+        `<b>Physics playground</b>  Rapier ${RAPIER.version()}\n` +
+        `bodies     ${bodyCount}  (${awake} awake)\n` +
+        `physics    ${stepMs.toFixed(2)} ms per step, ${steps} step${steps === 1 ? '' : 's'} this frame\n` +
+        `picking    ${pickMs.toFixed(3)} ms (world.castRay)\n` +
+        `draw calls ${renderer.info.render.calls}`;
+    }
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    reset();
+    const timer = new THREE.Timer();
+    timer.connect(document);
+    renderer.setAnimationLoop((time) => {
+      timer.update(time);
+      frame(timer.getDelta());
+    });
+  </script>
+</body>
+</html>

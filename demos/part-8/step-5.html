@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Part 8 · Step 5 · Fixed timestep and interpolation</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0d1017; overflow: hidden; }
+    canvas { display: block; }
+    .panel { position: absolute; left: 12px; top: 12px; max-width: calc(100% - 48px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #e7eaf0; background: rgba(18, 21, 29, .85); border: 1px solid #3a4258; border-radius: 8px; padding: 8px 11px; white-space: pre; overflow: hidden; pointer-events: none; }
+    .panel b { color: #ffd166; font-weight: 600; }
+    .hint { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 120px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #9aa3b5; pointer-events: none; background: rgba(13, 16, 23, .75); padding: 2px 7px; border-radius: 5px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+        "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="status" class="panel">Loading Rapier…</div>
+  <div class="hint">A kinematic paddle sweeps 40 balls · lower the physics rate and compare the modes · wireframes show the real physics poses</div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+    import RAPIER from '@dimforge/rapier3d-compat';
+
+    await RAPIER.init();
+
+    const status = document.getElementById('status');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1017);
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(0, 10, 11);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    scene.add(new THREE.HemisphereLight(0xc4d6ff, 0x2a2420, 1.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.6);
+    sun.position.set(4, 12, 5);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = sun.shadow.camera.bottom = -7;
+    sun.shadow.camera.right = sun.shadow.camera.top = 7;
+    scene.add(sun);
+
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const R = 5;                                   // arena radius
+
+    // A round arena: a floor and a ring of 24 wall segments, all colliders of one fixed body.
+    const arena = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    world.createCollider(RAPIER.ColliderDesc.cylinder(0.25, R + 0.5).setTranslation(0, -0.25, 0), arena);
+    const floor = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.5, R + 0.5, 0.5, 64), new THREE.MeshStandardMaterial({ color: 0x1b202b, roughness: 1 }));
+    floor.position.y = -0.25;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    const wallGeometry = new THREE.BoxGeometry(1.4, 1.6, 0.2), wallMaterial = new THREE.MeshStandardMaterial({ color: 0x3a4258, roughness: 0.8 });
+    const q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      q.setFromAxisAngle(Y, -a + Math.PI / 2);
+      const x = Math.cos(a) * (R + 0.1), z = Math.sin(a) * (R + 0.1);
+      world.createCollider(RAPIER.ColliderDesc.cuboid(0.7, 0.8, 0.1).setTranslation(x, 0.8, z).setRotation(q), arena);
+      const wall = new THREE.Mesh(wallGeometry, wallMaterial);
+      wall.position.set(x, 0.8, z);
+      wall.quaternion.copy(q);
+      wall.castShadow = wall.receiveShadow = true;
+      scene.add(wall);
+    }
+
+    // Everything that moves keeps two poses: before and after the last physics step.
+    const movers = [];
+    function addMover(body, mesh) {
+      const ghost = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ color: 0xffd166, wireframe: true, transparent: true, opacity: 0.7 }));
+      scene.add(mesh, ghost);
+      const m = { body, mesh, ghost, prevPos: new THREE.Vector3(), prevRot: new THREE.Quaternion(), pos: new THREE.Vector3(), rot: new THREE.Quaternion() };
+      m.pos.copy(body.translation()); m.rot.copy(body.rotation());
+      m.prevPos.copy(m.pos); m.prevRot.copy(m.rot);
+      movers.push(m);
+    }
+
+    // The paddle is kinematic: we tell Rapier where it goes, and it pushes the balls on the way.
+    const paddle = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 0.35, 0));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(R - 0.3, 0.35, 0.15), paddle);
+    const paddleMesh = new THREE.Mesh(new THREE.BoxGeometry((R - 0.3) * 2, 0.7, 0.3), new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.4 }));
+    paddleMesh.castShadow = true;
+    addMover(paddle, paddleMesh);
+
+    const PALETTE = [0xff6b6b, 0xffd166, 0x06d6a0, 0x4cc9f0, 0x9b8cff, 0xf4a261];
+    const ballGeometry = new THREE.SphereGeometry(0.3, 24, 12);
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2, r = 1 + Math.random() * (R - 1.6);
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(Math.cos(a) * r, 0.5 + Math.random() * 3, Math.sin(a) * r));
+      world.createCollider(RAPIER.ColliderDesc.ball(0.3).setRestitution(0.4), body);
+      const mesh = new THREE.Mesh(ballGeometry, new THREE.MeshStandardMaterial({ color: PALETTE[i % PALETTE.length], roughness: 0.4 }));
+      mesh.castShadow = true;
+      addMover(body, mesh);
+    }
+
+    const params = { mode: 'fixed + interpolation', hz: 60, ghosts: false, slowMotion: 1 };
+    const url = new URLSearchParams(location.search);            // e.g. ?hz=10&ghosts=1
+    if (url.has('hz')) params.hz = Number(url.get('hz'));
+    if (url.has('ghosts')) params.ghosts = true;
+    let physicsTime = 0, accumulator = 0, stepsThisFrame = 0, stepsPerSecond = 0, stepCount = 0, alpha = 1;
+
+    function physicsStep(dt) {
+      for (const m of movers) { m.prevPos.copy(m.pos); m.prevRot.copy(m.rot); }
+      physicsTime += dt;
+      q.setFromAxisAngle(Y, physicsTime * 1.2);
+      paddle.setNextKinematicRotation(q);          // where the paddle is at the END of this step
+      world.timestep = dt;
+      world.step();
+      for (const m of movers) { m.pos.copy(m.body.translation()); m.rot.copy(m.body.rotation()); }
+      stepCount++;
+    }
+
+    function update(frameDt) {
+      const step = 1 / params.hz;
+      stepsThisFrame = 0;
+      if (params.mode === 'one step per frame') {
+        physicsStep(step);                         // speed now depends on the frame rate
+        stepsThisFrame = 1;
+        alpha = 1;
+      } else {
+        accumulator += frameDt * params.slowMotion;
+        while (accumulator >= step && stepsThisFrame < 5) {   // at most 5 steps: no spiral of death
+          physicsStep(step);
+          accumulator -= step;
+          stepsThisFrame++;
+        }
+        if (stepsThisFrame === 5) accumulator = 0;
+        alpha = params.mode === 'fixed + interpolation' ? accumulator / step : 1;
+      }
+      for (const m of movers) {
+        m.mesh.position.lerpVectors(m.prevPos, m.pos, alpha);
+        m.mesh.quaternion.slerpQuaternions(m.prevRot, m.rot, alpha);
+        m.ghost.visible = params.ghosts;
+        m.ghost.position.copy(m.pos);
+        m.ghost.quaternion.copy(m.rot);
+      }
+    }
+
+    const gui = new GUI({ title: 'Step 5' });
+    gui.add(params, 'mode', ['one step per frame', 'fixed', 'fixed + interpolation']);
+    gui.add(params, 'hz', [10, 15, 30, 60, 120]).name('physics rate (Hz)');
+    gui.add(params, 'slowMotion', 0.1, 1, 0.05).name('time scale');
+    gui.add(params, 'ghosts').name('show physics poses');
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    const timer = new THREE.Timer();
+    timer.connect(document);
+    let fps = 0, frames = 0, last = performance.now();
+    renderer.setAnimationLoop((time) => {
+      timer.update(time);
+      update(Math.min(timer.getDelta(), 0.25));
+      frames++;
+      const now = performance.now();
+      if (now - last > 500) { fps = frames * 1000 / (now - last); stepsPerSecond = stepCount * 1000 / (now - last); frames = stepCount = 0; last = now; }
+      status.innerHTML =
+        `<b>${params.mode}</b>\n` +
+        `physics    ${params.hz} Hz  (step ${(1000 / params.hz).toFixed(1)} ms)\n` +
+        `display    ${fps.toFixed(0)} fps\n` +
+        `steps      ${stepsThisFrame} this frame, ${stepsPerSecond.toFixed(0)} per second\n` +
+        `alpha      ${alpha.toFixed(2)}`;
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

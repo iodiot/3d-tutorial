@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Part 8 · Step 1 · Pointer events and Raycaster</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0d1017; overflow: hidden; }
+    canvas { display: block; }
+    .panel { position: absolute; left: 12px; top: 12px; max-width: calc(100% - 48px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #e7eaf0; background: rgba(18, 21, 29, .85); border: 1px solid #3a4258; border-radius: 8px; padding: 8px 11px; white-space: pre; overflow: hidden; pointer-events: none; }
+    .panel b { color: #ffd166; font-weight: 600; }
+    .hint { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 120px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #9aa3b5; pointer-events: none; background: rgba(13, 16, 23, .75); padding: 2px 7px; border-radius: 5px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="status" class="panel">Starting…</div>
+  <div class="hint">Hover a shape to highlight it · click to recolour it · drag to orbit · the glass pane is on layer 1</div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+
+    const status = document.getElementById('status');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1017);
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(0, 4.2, 9.5);
+    camera.layers.enable(1);                    // the camera draws layers 0 and 1
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0.8, 0);
+
+    scene.add(new THREE.HemisphereLight(0xc4d6ff, 0x2a2420, 1.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.6);
+    sun.position.set(4, 8, 5);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = sun.shadow.camera.bottom = -7;
+    sun.shadow.camera.right = sun.shadow.camera.top = 7;
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ color: 0x1b202b, roughness: 1 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    floor.name = 'floor';
+    scene.add(floor);
+
+    // Five pickable shapes. Each one gets its own material, so we can highlight one at a time.
+    const pickable = [];
+    const shapes = [
+      ['box', new THREE.BoxGeometry(1.2, 1.2, 1.2), 0xff6b6b],
+      ['sphere', new THREE.SphereGeometry(0.75, 48, 24), 0xffd166],
+      ['torus knot', new THREE.TorusKnotGeometry(0.5, 0.18, 128, 16), 0x06d6a0],
+      ['cone', new THREE.ConeGeometry(0.7, 1.5, 40), 0x4cc9f0],
+      ['cylinder', new THREE.CylinderGeometry(0.6, 0.6, 1.4, 40), 0x9b8cff],
+    ];
+    shapes.forEach(([name, geometry, color], i) => {
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.45 }));
+      mesh.name = name;
+      mesh.position.set((i - 2) * 2.1, 0.85, i % 2 ? -0.8 : 0.4);
+      mesh.castShadow = true;
+      scene.add(mesh);
+      pickable.push(mesh);
+    });
+
+    // A glass pane in front of the shapes, on layer 1 only. The camera sees layer 1,
+    // the raycaster (layer 0 by default) does not, so you can click "through" the glass.
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(5.2, 2.2, 0.06),
+      new THREE.MeshPhysicalMaterial({ color: 0x9fd8ff, roughness: 0.05, transmission: 0, transparent: true, opacity: 0.22 }),
+    );
+    glass.name = 'glass pane';
+    glass.position.set(-1.6, 1.1, 2.2);
+    glass.layers.set(1);
+    const frame = new THREE.LineSegments(new THREE.EdgesGeometry(glass.geometry), new THREE.LineBasicMaterial({ color: 0x9fd8ff }));
+    frame.layers.set(1);
+    glass.add(frame);
+    scene.add(glass);
+
+    // A small dot that shows where the ray hit (not pickable itself).
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    dot.visible = false;
+    scene.add(dot);
+    pickable.push(glass);
+
+    // ---- picking ----
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();          // normalized device coordinates, -1..+1
+    let pointerInside = false, pointerDirty = false;
+    let hovered = null, lastHits = [];
+
+    function setPointer(event) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+    renderer.domElement.addEventListener('pointermove', (event) => {
+      setPointer(event);
+      pointerInside = true;
+      pointerDirty = true;                        // raycast once in the next frame, not on every event
+    });
+    renderer.domElement.addEventListener('pointerleave', () => { pointerInside = false; pointerDirty = true; });
+
+    // A click is a pointerdown and pointerup close together. Anything longer was an orbit drag.
+    let downAt = null;
+    renderer.domElement.addEventListener('pointerdown', (event) => { downAt = { x: event.clientX, y: event.clientY }; });
+    renderer.domElement.addEventListener('pointerup', (event) => {
+      if (!downAt || Math.hypot(event.clientX - downAt.x, event.clientY - downAt.y) > 5) return;
+      setPointer(event);
+      pick();
+      if (hovered) {
+        hovered.material.color.setHSL(Math.random(), 0.75, 0.6);
+        clicks++;
+      }
+    });
+    let clicks = 0;
+
+    function setHovered(object) {
+      if (hovered === object) return;
+      if (hovered) hovered.material.emissive.set(0x000000);
+      hovered = object;
+      if (hovered) hovered.material.emissive.set(0x444444);
+      renderer.domElement.style.cursor = hovered ? 'pointer' : 'auto';
+    }
+
+    function pick() {
+      if (!pointerInside) { lastHits = []; setHovered(null); return; }
+      scene.updateMatrixWorld();                // render() updates the matrices too, but we pick before rendering
+      camera.updateMatrixWorld();               // (the camera is not in the scene, so it needs its own call)
+      raycaster.setFromCamera(pointer, camera);
+      lastHits = raycaster.intersectObjects(pickable, false);   // sorted by distance, nearest first
+      setHovered(lastHits.length ? lastHits[0].object : null);
+      dot.visible = lastHits.length > 0;
+      if (dot.visible) dot.position.copy(lastHits[0].point);
+    }
+
+    function showStatus() {
+      const hit = lastHits[0];
+      const v = (p) => `${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}`;
+      status.innerHTML =
+        `<b>pointer</b>  ndc ${pointer.x.toFixed(2)}, ${pointer.y.toFixed(2)}\n` +
+        `<b>raycaster.layers</b>  ${params.rayHitsGlass ? '0 + 1' : '0 only'}\n\n` +
+        (hit
+          ? `<b>hits[0]</b>  ${hit.object.name}\n` +
+            `distance   ${hit.distance.toFixed(2)}\n` +
+            `point      ${v(hit.point)}\n` +
+            `faceIndex  ${hit.faceIndex}\n` +
+            `normal     ${v(hit.normal)}  (object space)\n`
+          : `<b>hits[0]</b>  nothing\n\n\n\n\n`) +
+        `hits       ${lastHits.length}${lastHits.length > 1 ? '  (' + lastHits.slice(1).map((h) => h.object.name).join(', ') + ')' : ''}\n` +
+        `clicks     ${clicks}`;
+    }
+
+    const params = { rayHitsGlass: false };
+    const gui = new GUI({ title: 'Step 1' });
+    gui.add(params, 'rayHitsGlass').name('ray sees layer 1').onChange((on) => {
+      if (on) raycaster.layers.enable(1); else raycaster.layers.disable(1);
+      pointerDirty = true;
+    });
+
+    // Start with the pointer over the sphere, so the first frame shows a hit.
+    pointer.set(-0.29, 0.06);
+    pointerInside = true;
+    pointerDirty = true;
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    const timer = new THREE.Timer();
+    timer.connect(document);
+    renderer.setAnimationLoop((time) => {
+      timer.update(time);
+      const t = timer.getElapsed();
+      pickable[2].rotation.y = t * 0.6;
+      if (controls.update() || pointerDirty || pickable[2] === hovered) { pick(); pointerDirty = false; }
+      showStatus();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

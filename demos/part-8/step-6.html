@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Part 8 · Step 6 · Grab and throw</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0d1017; overflow: hidden; }
+    canvas { display: block; }
+    .panel { position: absolute; left: 12px; top: 12px; max-width: calc(100% - 48px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #e7eaf0; background: rgba(18, 21, 29, .85); border: 1px solid #3a4258; border-radius: 8px; padding: 8px 11px; white-space: pre; overflow: hidden; pointer-events: none; }
+    .panel b { color: #ffd166; font-weight: 600; }
+    .hint { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 120px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #9aa3b5; pointer-events: none; background: rgba(13, 16, 23, .75); padding: 2px 7px; border-radius: 5px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+        "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="status" class="panel">Loading Rapier…</div>
+  <div class="hint">Grab a box and throw it at the tower · release while moving to throw · drag empty space to orbit</div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+    import RAPIER from '@dimforge/rapier3d-compat';
+
+    await RAPIER.init();
+
+    const status = document.getElementById('status');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1017);
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(-3, 6, 13);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 1.5, 0);
+
+    scene.add(new THREE.HemisphereLight(0xc4d6ff, 0x2a2420, 1.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.6);
+    sun.position.set(5, 12, 6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = sun.shadow.camera.bottom = -10;
+    sun.shadow.camera.right = sun.shadow.camera.top = 10;
+    scene.add(sun);
+
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const floorBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.25, 0));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(10, 0.25, 10).setFriction(0.8), floorBody);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(20, 0.5, 20), new THREE.MeshStandardMaterial({ color: 0x1b202b, roughness: 1 }));
+    floor.position.y = -0.25;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const PALETTE = [0xff6b6b, 0xffd166, 0x06d6a0, 0x4cc9f0, 0x9b8cff, 0xf4a261];
+    const boxGeometry = new THREE.BoxGeometry(0.7, 0.7, 0.7);
+    const objects = [];                            // { body, mesh, color }
+    const byHandle = new Map();                    // body.handle -> object, to go from a ray hit to our mesh
+    function addBox(geometry, half, x, y, z, color, yaw = 0) {
+      const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, y, z).setRotation(rotation)
+        .setCcdEnabled(true));                     // continuous collision detection: fast throws do not tunnel
+      world.createCollider(RAPIER.ColliderDesc.cuboid(half.x, half.y, half.z).setFriction(0.7), body);
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.5 }));
+      mesh.castShadow = mesh.receiveShadow = true;
+      scene.add(mesh);
+      const object = { body, mesh, color: new THREE.Color(color) };
+      objects.push(object);
+      byHandle.set(body.handle, object);
+    }
+    const blockGeometry = new THREE.BoxGeometry(2.1, 0.42, 0.7), blockHalf = new THREE.Vector3(1.05, 0.21, 0.35);
+    const cubeHalf = new THREE.Vector3(0.35, 0.35, 0.35);
+    function build() {
+      for (const { body, mesh } of objects) { world.removeRigidBody(body); scene.remove(mesh); mesh.material.dispose(); }
+      objects.length = 0; byHandle.clear(); held = null;
+      // a tower of 10 layers of 3 blocks, each layer turned 90 degrees, like a wooden block game
+      for (let layer = 0; layer < 10; layer++) for (let i = 0; i < 3; i++) {
+        const a = (i - 1) * 0.72, y = 0.21 + layer * 0.42;
+        if (layer % 2) addBox(blockGeometry, blockHalf, 2 + a, y, 0, PALETTE[(layer + i) % PALETTE.length], Math.PI / 2);
+        else addBox(blockGeometry, blockHalf, 2, y, a, PALETTE[(layer + i) % PALETTE.length]);
+      }
+      // and a few loose cubes to throw
+      for (let i = 0; i < 6; i++) addBox(boxGeometry, cubeHalf, -4 + (i % 3) * 1.2, 0.35, 2 + Math.floor(i / 3) * 1.2, PALETTE[i]);
+    }
+
+    // ---- picking with Rapier's own ray cast ----
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
+    function castFromPointer(event) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);     // three.js builds the ray, Rapier casts it
+      ray.origin = raycaster.ray.origin;
+      ray.dir = raycaster.ray.direction;
+      // ONLY_DYNAMIC skips the floor; solid = true means a ray starting inside a shape hits it at 0
+      const hit = world.castRay(ray, 100, true, RAPIER.QueryFilterFlags.ONLY_DYNAMIC);
+      if (!hit) return null;
+      return { object: byHandle.get(hit.collider.parent().handle), point: new THREE.Vector3().copy(ray.pointAt(hit.timeOfImpact)) };
+    }
+
+    // ---- holding: a camera-facing plane through the grab point, and a velocity "spring" ----
+    const plane = new THREE.Plane(), target = new THREE.Vector3(), grabOffset = new THREE.Vector3(), tmp = new THREE.Vector3();
+    let held = null, hovered = null, lastThrow = 0;
+    const targetDot = new THREE.Mesh(new THREE.SphereGeometry(0.08, 16, 8), new THREE.MeshBasicMaterial({ color: 0xffd166 }));
+    const tether = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0xffd166 }));
+    targetDot.visible = tether.visible = false;
+    scene.add(targetDot, tether);
+
+    renderer.domElement.addEventListener('pointerdown', (event) => {
+      const hit = castFromPointer(event);
+      if (!hit) return;
+      held = hit.object;
+      plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(tmp).negate(), hit.point);
+      grabOffset.copy(held.body.translation()).sub(hit.point);   // centre relative to the grab point
+      target.copy(hit.point);
+      held.body.setAngularDamping(6);              // stop it spinning wildly while held
+      controls.enabled = false;
+      renderer.domElement.setPointerCapture(event.pointerId);
+    }, { capture: true });                         // before OrbitControls sees the pointerdown
+
+    renderer.domElement.addEventListener('pointermove', (event) => {
+      if (held) {
+        castFromPointer(event);
+        raycaster.ray.intersectPlane(plane, target);
+        return;
+      }
+      setHovered(castFromPointer(event)?.object || null);
+    });
+
+    function release() {
+      if (!held) return;
+      held.body.setAngularDamping(0);
+      lastThrow = tmp.copy(held.body.linvel()).length();   // it keeps the velocity we gave it: that is the throw
+      held = null;
+      controls.enabled = true;
+    }
+    renderer.domElement.addEventListener('pointerup', release);
+    renderer.domElement.addEventListener('pointercancel', release);
+
+    function setHovered(object) {
+      if (hovered === object) return;
+      if (hovered) hovered.mesh.material.emissive.set(0x000000);
+      hovered = object;
+      if (hovered) hovered.mesh.material.emissive.set(0x333333);
+      renderer.domElement.style.cursor = hovered ? 'grab' : 'auto';
+    }
+
+    const params = { stiffness: 14, maxSpeed: 25, rebuild: build };
+    const gui = new GUI({ title: 'Step 6' });
+    gui.add(params, 'stiffness', 2, 40, 1).name('spring stiffness');
+    gui.add(params, 'maxSpeed', 5, 50, 1).name('max speed (m/s)');
+    gui.add(params, 'rebuild').name('rebuild the tower');
+    build();
+
+    // Every physics step: push the held body toward the target with a velocity, not a teleport,
+    // so it still collides with everything on the way.
+    const v = new THREE.Vector3();
+    function driveHeld() {
+      if (!held) return;
+      v.copy(target).add(grabOffset).sub(held.body.translation()).multiplyScalar(params.stiffness);
+      if (v.length() > params.maxSpeed) v.setLength(params.maxSpeed);
+      held.body.setLinvel(v, true);
+    }
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    const STEP = 1 / 60;
+    let accumulator = 0;
+    const timer = new THREE.Timer();
+    timer.connect(document);
+    renderer.setAnimationLoop((time) => {
+      timer.update(time);
+      accumulator += Math.min(timer.getDelta(), 0.1);
+      while (accumulator >= STEP) { driveHeld(); world.step(); accumulator -= STEP; }
+      for (const { body, mesh } of objects) { mesh.position.copy(body.translation()); mesh.quaternion.copy(body.rotation()); }
+      targetDot.visible = tether.visible = !!held;
+      if (held) {
+        targetDot.position.copy(target);
+        tether.geometry.attributes.position.setXYZ(0, target.x, target.y, target.z);
+        tmp.copy(held.mesh.position).sub(grabOffset);
+        tether.geometry.attributes.position.setXYZ(1, tmp.x, tmp.y, tmp.z);
+        tether.geometry.attributes.position.needsUpdate = true;
+      }
+      status.innerHTML =
+        `<b>world.castRay</b>  ONLY_DYNAMIC\n` +
+        `hover      ${hovered ? 'body #' + objects.indexOf(hovered) : '-'}\n` +
+        `holding    ${held ? 'body #' + objects.indexOf(held) + `, ${tmp.copy(held.body.linvel()).length().toFixed(1)} m/s` : '-'}\n` +
+        `last throw ${lastThrow.toFixed(1)} m/s`;
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
