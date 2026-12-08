@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Part 8 · Step 3 · Dragging</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0d1017; overflow: hidden; }
+    canvas { display: block; }
+    .panel { position: absolute; left: 12px; top: 12px; max-width: calc(100% - 48px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #e7eaf0; background: rgba(18, 21, 29, .85); border: 1px solid #3a4258; border-radius: 8px; padding: 8px 11px; white-space: pre; overflow: hidden; pointer-events: none; }
+    .panel b { color: #ffd166; font-weight: 600; }
+    .hint { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 120px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #9aa3b5; pointer-events: none; background: rgba(13, 16, 23, .75); padding: 2px 7px; border-radius: 5px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="status" class="panel">Starting…</div>
+  <div class="hint">Drag a crate · switch the mode to compare DragControls with a manual drag on the floor plane · drag empty space to orbit</div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { DragControls } from 'three/addons/controls/DragControls.js';
+    import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+
+    const status = document.getElementById('status');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1017);
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(0, 7, 11);
+    const orbit = new OrbitControls(camera, renderer.domElement);
+    orbit.enableDamping = true;
+    orbit.target.set(0, 0.5, 0);
+
+    scene.add(new THREE.HemisphereLight(0xc4d6ff, 0x2a2420, 1.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.6);
+    sun.position.set(4, 9, 5);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = sun.shadow.camera.bottom = -8;
+    sun.shadow.camera.right = sun.shadow.camera.top = 8;
+    scene.add(sun);
+
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), new THREE.MeshStandardMaterial({ color: 0x1b202b, roughness: 1 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    const grid = new THREE.GridHelper(14, 14, 0x3a4258, 0x262c3a);
+    grid.position.y = 0.002;
+    scene.add(grid);
+
+    // Six crates. Their origin is at the centre, so they sit at y = half their height.
+    const PALETTE = [0xff6b6b, 0xffd166, 0x06d6a0, 0x4cc9f0, 0x9b8cff, 0xf4a261];
+    const crates = PALETTE.map((color, i) => {
+      const size = 0.8 + (i % 3) * 0.25;
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), new THREE.MeshStandardMaterial({ color, roughness: 0.5 }));
+      crate.position.set((i % 3 - 1) * 2.4, size / 2, Math.floor(i / 3) * 2.4 - 1.2);
+      crate.castShadow = true;
+      crate.userData.home = crate.position.clone();
+      scene.add(crate);
+      return crate;
+    });
+
+    // ---- mode 1: DragControls (drags on a plane facing the camera) ----
+    const drag = new DragControls(crates, camera, renderer.domElement);
+    drag.addEventListener('hoveron', (e) => e.object.material.emissive.set(0x333333));
+    drag.addEventListener('hoveroff', (e) => e.object.material.emissive.set(0x000000));
+    drag.addEventListener('dragstart', (e) => { orbit.enabled = false; dragged = e.object; });
+    drag.addEventListener('drag', (e) => {         // DragControls moves freely; keep the crate above the floor
+      const half = e.object.geometry.parameters.height / 2;
+      e.object.position.y = Math.max(half, e.object.position.y);
+    });
+    drag.addEventListener('dragend', () => { orbit.enabled = true; dragged = null; });
+
+    // ---- mode 2: manual drag on a horizontal plane ----
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);  // y = height, set on grab
+    const hitPoint = new THREE.Vector3(), offset = new THREE.Vector3();
+    let dragged = null;
+    const planeGrid = new THREE.GridHelper(14, 28, 0xffd166, 0x6b5a2a);
+    planeGrid.material.transparent = true;
+    planeGrid.material.opacity = 0.35;
+    planeGrid.visible = false;
+    scene.add(planeGrid);
+
+    function setPointer(event) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+    }
+
+    // capture: true runs this before OrbitControls sees the same pointerdown
+    renderer.domElement.addEventListener('pointerdown', (event) => {
+      if (params.mode !== 'manual') return;
+      setPointer(event);
+      const hit = raycaster.intersectObjects(crates, false)[0];
+      if (!hit) return;
+      dragged = hit.object;
+      plane.constant = -hit.point.y;                  // the plane y = hit.point.y
+      offset.copy(dragged.position).sub(hit.point);   // keep the grab point under the pointer
+      orbit.enabled = false;
+      renderer.domElement.setPointerCapture(event.pointerId);
+      planeGrid.position.y = hit.point.y;
+      planeGrid.visible = true;
+    }, { capture: true });
+
+    renderer.domElement.addEventListener('pointermove', (event) => {
+      if (params.mode !== 'manual') return;
+      setPointer(event);
+      if (dragged) {
+        if (raycaster.ray.intersectPlane(plane, hitPoint)) {
+          dragged.position.x = THREE.MathUtils.clamp(hitPoint.x + offset.x, -6.5, 6.5);
+          dragged.position.z = THREE.MathUtils.clamp(hitPoint.z + offset.z, -6.5, 6.5);
+        }
+        return;
+      }
+      const hit = raycaster.intersectObjects(crates, false)[0];
+      crates.forEach((c) => c.material.emissive.set(c === hit?.object ? 0x333333 : 0x000000));
+      renderer.domElement.style.cursor = hit ? 'grab' : 'auto';
+    });
+
+    function endDrag() {
+      if (params.mode !== 'manual' || !dragged) return;
+      dragged = null;
+      orbit.enabled = true;
+      planeGrid.visible = false;
+    }
+    renderer.domElement.addEventListener('pointerup', endDrag);
+    renderer.domElement.addEventListener('pointercancel', endDrag);
+
+    const params = {
+      mode: 'manual',
+      reset() { crates.forEach((c) => c.position.copy(c.userData.home)); },
+    };
+    function setMode(mode) {
+      drag.enabled = mode === 'DragControls';
+      crates.forEach((c) => c.material.emissive.set(0x000000));
+    }
+    const gui = new GUI({ title: 'Step 3' });
+    gui.add(params, 'mode', ['manual', 'DragControls']).onChange(setMode);
+    gui.add(params, 'reset').name('put crates back');
+    setMode(params.mode);
+
+    function showStatus() {
+      const p = dragged?.position;
+      status.innerHTML =
+        `<b>mode</b>  ${params.mode === 'manual' ? 'manual: ray ∩ horizontal plane' : 'DragControls: plane facing the camera'}\n` +
+        `dragging  ${dragged ? 'crate ' + (crates.indexOf(dragged) + 1) : '-'}\n` +
+        `position  ${p ? `${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}` : '-'}\n` +
+        `orbit     ${orbit.enabled ? 'on' : 'off while dragging'}`;
+    }
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    renderer.setAnimationLoop(() => {
+      orbit.update();
+      showStatus();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

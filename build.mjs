@@ -114,10 +114,10 @@ function supportBlock() {
 
 const tagList = p => `<ul class="tags"><li class="topic">part ${p.part}</li>${p.tags.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
 
-// Muted line under the article title on published parts 1–7 only.
+// Muted line under the article title on every published part.
 // The end-of-article supportBlock() markup is separate and stays as it is.
 function titleSupport(p) {
-  if (p.part < 1 || p.part > 7) return '';
+  if (p.part < 1) return '';
   return `<p class="title-support">Free series · Support it: <span class="title-support-link">☕ <a href="https://buymeacoffee.com/iodiot" target="_blank" rel="noopener">Buy Me a Coffee</a> ·</span> <span class="title-support-link">♥ <a href="https://github.com/sponsors/iodiot" target="_blank" rel="noopener">GitHub Sponsors</a></span></p>`;
 }
 
@@ -142,7 +142,7 @@ function indexPage() {
   return layout({
     title: `${series.title} — a 3D tutorial by Mike Smahin`, desc: series.lead, canonical: BASE,
     body: `<section class="hero">
-  <p class="eyebrow">Tutorial series · ${parts.length} of ${parts.length + planned.length} parts published</p>
+  <p class="eyebrow">Tutorial series · ${planned.length ? `${parts.length} of ${parts.length + planned.length} parts published` : `complete in ${parts.length} parts`}</p>
   <h1>${esc(series.title)}</h1>
   <p class="sub">${esc(series.subtitle)}</p>
   <p class="lead">${esc(series.lead)}</p>
@@ -159,7 +159,7 @@ function partPage(p) {
   const html = md.render(p.body);
   const prev = parts.find(x => x.part === p.part - 1), next = parts.find(x => x.part === p.part + 1);
   const soon = !next && planned.find(x => x.part === p.part + 1);
-  const pager = `<nav class="pager">${prev ? `<a href="${BASE}${prev.slug}/">← Part ${prev.part}: ${esc(prev.short || prev.title)}</a>` : `<a href="${BASE}">← All parts</a>`}${next ? `<a href="${BASE}${next.slug}/">Part ${next.part}: ${esc(next.short || next.title)} →</a>` : soon ? `<span class="soon-next">Next: Part ${soon.part}, ${esc(soon.title)} (coming soon)</span>` : '<span></span>'}</nav>`;
+  const pager = `<nav class="pager">${prev ? `<a href="${BASE}${prev.slug}/">← Part ${prev.part}: ${esc(prev.short || prev.title)}</a>` : `<a href="${BASE}">← All parts</a>`}${next ? `<a href="${BASE}${next.slug}/">Part ${next.part}: ${esc(next.short || next.title)} →</a>` : soon ? `<span class="soon-next">Next: Part ${soon.part}, ${esc(soon.title)} (coming soon)</span>` : `<a href="${BASE}">All parts →</a>`}</nav>`;
   return layout({
     title: `${p.title} — Mike Smahin`, desc: p.description || p.title, canonical: `${BASE}${p.slug}/`, image: p.image || undefined, imageHeight: p.imageHeight || undefined,
     body: `<article class="post">

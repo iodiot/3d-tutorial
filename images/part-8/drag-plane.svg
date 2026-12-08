@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 400" width="900" height="400" font-family="ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif">
+  <defs>
+    <marker id="y" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ffd166"/></marker>
+    <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7cf5d4"/></marker>
+  </defs>
+  <rect width="900" height="400" rx="18" fill="#12151d"/>
+  <text x="32" y="44" fill="#7cf5d4" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" letter-spacing="2">DRAGGING = RAY ∩ PLANE</text>
+
+  <!-- left: DragControls -->
+  <rect x="32" y="66" width="408" height="270" rx="12" fill="#1b2030" stroke="#ffb35c" stroke-width="1.5"/>
+  <text x="50" y="94" fill="#ffb35c" font-size="16" font-weight="700">DragControls</text>
+  <text x="50" y="112" fill="#9aa3b5" font-size="12">a plane facing the camera, through the object</text>
+  <line x1="50" y1="262" x2="420" y2="262" stroke="#6b7386" stroke-width="2"/>
+  <text x="380" y="280" fill="#6b7386" font-size="11">floor</text>
+  <g transform="translate(70,160)">
+    <rect x="0" y="-12" width="26" height="24" rx="4" fill="#2c3344" stroke="#9aa3b5"/>
+    <path d="M26 -8 L36 -14 L36 14 L26 8 z" fill="#2c3344" stroke="#9aa3b5"/>
+  </g>
+  <!-- camera-facing plane: tilted line perpendicular to view direction -->
+  <line x1="306" y1="128" x2="256" y2="318" stroke="#ffb35c" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="304" y="140" fill="#ffb35c" font-size="11">plane ⟂ view</text>
+  <rect x="268" y="214" width="34" height="34" rx="3" fill="#9b8cff" opacity="0.45" stroke="#9b8cff" stroke-dasharray="3 3"/>
+  <rect x="246" y="272" width="34" height="34" rx="3" fill="#9b8cff" opacity="0.9"/>
+  <line x1="106" y1="160" x2="258" y2="282" stroke="#ffd166" stroke-width="2" marker-end="url(#y)"/>
+  <text x="120" y="226" fill="#ffd166" font-size="11">pointer ray</text>
+  <text x="50" y="364" fill="#e7eaf0" font-size="12">pointer moves down → the crate sinks into the floor</text>
+  <text x="50" y="380" fill="#9aa3b5" font-size="12">(clamp y in the 'drag' event)</text>
+
+  <!-- right: manual -->
+  <rect x="460" y="66" width="408" height="270" rx="12" fill="#1b2030" stroke="#7cf5d4" stroke-width="1.5"/>
+  <text x="478" y="94" fill="#7cf5d4" font-size="16" font-weight="700">manual, horizontal plane</text>
+  <text x="478" y="112" fill="#9aa3b5" font-size="12">new Plane((0, 1, 0), -hit.point.y), set on pointerdown</text>
+  <line x1="478" y1="290" x2="850" y2="290" stroke="#6b7386" stroke-width="2"/>
+  <g transform="translate(498,160)">
+    <rect x="0" y="-12" width="26" height="24" rx="4" fill="#2c3344" stroke="#9aa3b5"/>
+    <path d="M26 -8 L36 -14 L36 14 L26 8 z" fill="#2c3344" stroke="#9aa3b5"/>
+  </g>
+  <line x1="478" y1="262" x2="850" y2="262" stroke="#7cf5d4" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="790" y="254" fill="#7cf5d4" font-size="11">y = grab height</text>
+  <rect x="566" y="256" width="34" height="34" rx="3" fill="#9b8cff" opacity="0.4" stroke="#9b8cff" stroke-dasharray="3 3"/>
+  <rect x="736" y="256" width="34" height="34" rx="3" fill="#9b8cff" opacity="0.95"/>
+  <line x1="534" y1="160" x2="740" y2="260" stroke="#ffd166" stroke-width="2" marker-end="url(#y)"/>
+  <circle cx="742" cy="262" r="4.5" fill="#fff"/>
+  <path d="M600 274 C650 300 700 300 734 276" fill="none" stroke="#7cf5d4" stroke-width="1.5" marker-end="url(#m)"/>
+  <text x="604" y="318" fill="#7cf5d4" font-size="11">position = hit + offset</text>
+  <text x="478" y="364" fill="#e7eaf0" font-size="12">the crate slides on the floor and stays under the pointer</text>
+  <text x="478" y="380" fill="#9aa3b5" font-size="12">offset = position − grab point, so it does not jump</text>
+</svg>

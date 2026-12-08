@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Part 8 · Step 2 · Picking instances</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0d1017; overflow: hidden; }
+    canvas { display: block; }
+    .panel { position: absolute; left: 12px; top: 12px; max-width: calc(100% - 48px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #e7eaf0; background: rgba(18, 21, 29, .85); border: 1px solid #3a4258; border-radius: 8px; padding: 8px 11px; white-space: pre; overflow: hidden; pointer-events: none; }
+    .panel b { color: #ffd166; font-weight: 600; }
+    .hint { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 120px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #9aa3b5; pointer-events: none; background: rgba(13, 16, 23, .75); padding: 2px 7px; border-radius: 5px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="status" class="panel">Starting…</div>
+  <div class="hint">Hover a cube: raycaster.intersectObject gives you its instanceId · click to pop it · drag to orbit</div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+
+    const status = document.getElementById('status');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1017);
+    scene.fog = new THREE.Fog(0x0d1017, 40, 90);
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 200);
+    camera.position.set(0, 22, 30);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    scene.add(new THREE.HemisphereLight(0xc4d6ff, 0x2a2420, 1.5));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.4);
+    sun.position.set(10, 20, 8);
+    scene.add(sun);
+
+    const PALETTE = [0xff6b6b, 0xffd166, 0x06d6a0, 0x4cc9f0, 0x9b8cff, 0xf4f1ea].map((c) => new THREE.Color(c));
+    const HIGHLIGHT = new THREE.Color(0xff2d95);
+    const geometry = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.5 });
+
+    const params = { count: 900 };
+    let mesh = null, side = 0;
+    const baseColors = [], heights = [], popped = new Set();
+    const matrix = new THREE.Matrix4(), color = new THREE.Color();
+
+    function placeAt(i, height, scale) {
+      const x = (i % side - (side - 1) / 2), z = (Math.floor(i / side) - (side - 1) / 2);
+      matrix.makeScale(scale, scale * height, scale).setPosition(x, (height * scale) / 2 * 0.8, z);
+      mesh.setMatrixAt(i, matrix);
+    }
+
+    function build() {
+      if (mesh) { scene.remove(mesh); mesh.dispose(); }
+      side = Math.round(Math.sqrt(params.count));
+      mesh = new THREE.InstancedMesh(geometry, material, side * side);
+      baseColors.length = heights.length = 0;
+      popped.clear();
+      for (let i = 0; i < mesh.count; i++) {
+        heights[i] = 0.6 + Math.random() * 2.4;
+        baseColors[i] = PALETTE[Math.floor(Math.random() * PALETTE.length)];
+        placeAt(i, heights[i], 1);
+        mesh.setColorAt(i, baseColors[i]);
+      }
+      mesh.computeBoundingSphere();
+      scene.add(mesh);
+      hoveredId = -1;
+      camera.position.setLength(side * 0.85 + 9);
+    }
+
+    // ---- picking instances ----
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2(0.03, -0.12);
+    let pointerInside = true, pointerDirty = true, hoveredId = -1, lastHit = null, pickMs = 0, pops = 0;
+
+    function setPointer(event) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+    renderer.domElement.addEventListener('pointermove', (e) => { setPointer(e); pointerInside = true; pointerDirty = true; });
+    renderer.domElement.addEventListener('pointerleave', () => { pointerInside = false; pointerDirty = true; });
+    let downAt = null;
+    renderer.domElement.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; });
+    renderer.domElement.addEventListener('pointerup', (e) => {
+      if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 5) return;
+      setPointer(e);
+      pick();
+      if (hoveredId >= 0) { mesh.setColorAt(hoveredId, baseColors[hoveredId]); popped.add(hoveredId); popStart.set(hoveredId, timer.getElapsed()); pops++; }
+    });
+
+    function setHovered(id) {
+      if (id === hoveredId) return;
+      if (hoveredId >= 0 && !popped.has(hoveredId)) {
+        mesh.setColorAt(hoveredId, baseColors[hoveredId]);
+        placeAt(hoveredId, heights[hoveredId], 1);
+      }
+      hoveredId = id;
+      if (hoveredId >= 0) {
+        mesh.setColorAt(hoveredId, HIGHLIGHT);       // highlight: a new colour, and a little taller
+        placeAt(hoveredId, heights[hoveredId] + 0.6, 1.15);
+      }
+      mesh.instanceColor.needsUpdate = true;         // upload the changed colours
+      mesh.instanceMatrix.needsUpdate = true;        // and matrices
+      renderer.domElement.style.cursor = id >= 0 ? 'pointer' : 'auto';
+    }
+
+    function pick() {
+      if (!pointerInside) { lastHit = null; setHovered(-1); return; }
+      camera.updateMatrixWorld();
+      mesh.updateMatrixWorld();
+      raycaster.setFromCamera(pointer, camera);
+      const t0 = performance.now();
+      const hits = raycaster.intersectObject(mesh);    // tests every instance, then sorts
+      pickMs = performance.now() - t0;
+      lastHit = hits.find((h) => !popped.has(h.instanceId)) || null;
+      setHovered(lastHit ? lastHit.instanceId : -1);
+    }
+
+    // A popped cube shrinks to nothing, then grows back after two seconds.
+    const popStart = new Map();
+    function animatePops(t) {
+      for (const [id, start] of popStart) {
+        const age = t - start;
+        const s = age < 0.25 ? 1 - age / 0.25 : age < 2 ? 0 : Math.min(1, (age - 2) / 0.4);
+        placeAt(id, heights[id], s);
+        if (age >= 2.4) { popStart.delete(id); popped.delete(id); }
+      }
+      if (popStart.size) mesh.instanceMatrix.needsUpdate = true;
+    }
+
+    function showStatus() {
+      status.innerHTML =
+        `<b>InstancedMesh</b>  ${mesh.count.toLocaleString('en')} cubes, 1 draw call\n` +
+        `instanceId  ${lastHit ? lastHit.instanceId : '-'}\n` +
+        `distance    ${lastHit ? lastHit.distance.toFixed(2) : '-'}\n` +
+        `point       ${lastHit ? `${lastHit.point.x.toFixed(2)}, ${lastHit.point.y.toFixed(2)}, ${lastHit.point.z.toFixed(2)}` : '-'}\n\n` +
+        `<b>cost</b>  raycast ${pickMs.toFixed(2)} ms  (tests every instance)\n` +
+        `pops        ${pops}`;
+    }
+
+    const gui = new GUI({ title: 'Step 2' });
+    gui.add(params, 'count', [400, 900, 10000, 40000]).name('cubes').onChange(() => { build(); pointerDirty = true; });
+    build();
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    const timer = new THREE.Timer();
+    timer.connect(document);
+    renderer.setAnimationLoop((time) => {
+      timer.update(time);
+      const moved = controls.update();
+      animatePops(timer.getElapsed());
+      if (moved || pointerDirty) { pick(); pointerDirty = false; }
+      showStatus();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

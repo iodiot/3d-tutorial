@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Part 8 · Step 4 · Rapier: a physics world</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0d1017; overflow: hidden; }
+    canvas { display: block; }
+    .panel { position: absolute; left: 12px; top: 12px; max-width: calc(100% - 48px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #e7eaf0; background: rgba(18, 21, 29, .85); border: 1px solid #3a4258; border-radius: 8px; padding: 8px 11px; white-space: pre; overflow: hidden; pointer-events: none; }
+    .panel b { color: #ffd166; font-weight: 600; }
+    .hint { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 120px); font: 400 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: #9aa3b5; pointer-events: none; background: rgba(13, 16, 23, .75); padding: 2px 7px; border-radius: 5px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+        "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="status" class="panel">Loading Rapier…</div>
+  <div class="hint">Boxes, balls and barrels fall onto the floor · bodies that stop moving fall asleep (darker) · drag to orbit</div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+    import RAPIER from '@dimforge/rapier3d-compat';
+
+    await RAPIER.init();                          // loads the WebAssembly module (inlined in the -compat build)
+
+    const status = document.getElementById('status');
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1017);
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+    camera.position.set(0, 9, 15);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 1.5, 0);
+
+    scene.add(new THREE.HemisphereLight(0xc4d6ff, 0x2a2420, 1.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.6);
+    sun.position.set(5, 12, 6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = sun.shadow.camera.bottom = -9;
+    sun.shadow.camera.right = sun.shadow.camera.top = 9;
+    scene.add(sun);
+
+    // ---- the physics world: gravity in metres per second squared, y up like three.js ----
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+
+    // The floor: a fixed body (never moves) with a box collider. Rapier boxes take HALF sizes.
+    const floorBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.25, 0));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(8, 0.25, 8).setFriction(0.8), floorBody);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(16, 0.5, 16), new THREE.MeshStandardMaterial({ color: 0x1b202b, roughness: 1 }));
+    floor.position.y = -0.25;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Three shapes, each as a three.js geometry and the matching Rapier collider.
+    const SHAPES = {
+      box: { geometry: new THREE.BoxGeometry(0.8, 0.8, 0.8), collider: () => RAPIER.ColliderDesc.cuboid(0.4, 0.4, 0.4) },
+      ball: { geometry: new THREE.SphereGeometry(0.45, 32, 16), collider: () => RAPIER.ColliderDesc.ball(0.45) },
+      barrel: { geometry: new THREE.CylinderGeometry(0.35, 0.35, 0.9, 24), collider: () => RAPIER.ColliderDesc.cylinder(0.45, 0.35) },
+    };
+    const PALETTE = [0xff6b6b, 0xffd166, 0x06d6a0, 0x4cc9f0, 0x9b8cff, 0xf4a261];
+
+    // Every dynamic object is a pair: a Rapier body that simulates, and a three.js mesh that draws.
+    const objects = [];
+    const euler = new THREE.Euler(), quat = new THREE.Quaternion();
+    function spawn(kind) {
+      const shape = SHAPES[kind];
+      quat.setFromEuler(euler.set(Math.random() * 3, Math.random() * 3, Math.random() * 3));
+      const body = world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation((Math.random() - 0.5) * 6, 6 + Math.random() * 6, (Math.random() - 0.5) * 6)
+          .setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w })
+          .setAngularDamping(0.4),                 // Rapier has no rolling resistance: this lets balls stop
+      );
+      world.createCollider(shape.collider().setRestitution(params.bounciness).setDensity(1), body);
+      const color = new THREE.Color(PALETTE[objects.length % PALETTE.length]);
+      const mesh = new THREE.Mesh(shape.geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.5 }));
+      mesh.castShadow = mesh.receiveShadow = true;
+      scene.add(mesh);
+      objects.push({ body, mesh, color });
+    }
+
+    // Copy each body's position and rotation to its mesh. Rapier gives plain {x, y, z(, w)} objects,
+    // which Vector3.copy and Quaternion.copy accept as they are.
+    const asleep = new THREE.Color();
+    function syncMeshes() {
+      let sleeping = 0;
+      for (const { body, mesh, color } of objects) {
+        mesh.position.copy(body.translation());
+        mesh.quaternion.copy(body.rotation());
+        const isSleeping = body.isSleeping();
+        if (isSleeping) sleeping++;
+        mesh.material.color.copy(isSleeping ? asleep.copy(color).multiplyScalar(0.45) : color);
+      }
+      return sleeping;
+    }
+
+    function clear() {
+      for (const { body, mesh } of objects) { world.removeRigidBody(body); scene.remove(mesh); mesh.material.dispose(); }
+      objects.length = 0;
+    }
+    function drop(n) { for (let i = 0; i < n; i++) spawn(['box', 'ball', 'barrel'][i % 3]); }
+
+    const params = {
+      bounciness: 0.2,
+      drop10() { drop(10); },
+      reset() { clear(); drop(40); },
+    };
+    const gui = new GUI({ title: 'Step 4' });
+    gui.add(params, 'bounciness', 0, 1, 0.05).name('restitution (new bodies)');
+    gui.add(params, 'drop10').name('drop 10 more');
+    gui.add(params, 'reset');
+    params.reset();
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    let stepMs = 0;
+    renderer.setAnimationLoop(() => {
+      const t0 = performance.now();
+      world.step();                               // one step of world.timestep (1/60 s by default)
+      stepMs = stepMs * 0.9 + (performance.now() - t0) * 0.1;
+      const sleeping = syncMeshes();
+      status.innerHTML =
+        `<b>RAPIER</b> ${RAPIER.version()}  ·  world.step() once per frame\n` +
+        `bodies     ${objects.length} dynamic + 1 fixed floor\n` +
+        `sleeping   ${sleeping}\n` +
+        `step       ${stepMs.toFixed(2)} ms`;
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

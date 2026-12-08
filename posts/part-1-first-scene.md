@@ -20,9 +20,9 @@ By the end of this article you will have this, running in your browser. Drag it 
 </div>
 <p class="demo-links"><a href="/3d-tutorial/demos/part-1/" target="_blank" rel="noopener">Open the demo full screen ↗</a> · <a href="https://github.com/iodiot/3d-tutorial/tree/main/demos/part-1" target="_blank" rel="noopener">Source on GitHub ↗</a></p>
 
-## What is coming in this series
+## What is in this series
 
-Roughly, the plan is:
+The whole series, now complete:
 
 1. **Your first scene** (this article): scene, camera, renderer, lights, the render loop.
 2. [Geometry, materials and textures](/3d-tutorial/part-2-geometry-materials-textures/): what a mesh is made of and how surfaces react to light.
@@ -31,9 +31,9 @@ Roughly, the plan is:
 5. [WebGPU and TSL](/3d-tutorial/part-5-webgpu-tsl/): Three.js's `WebGPURenderer`, the TSL shading language and compute shaders.
 6. [Post-processing and bloom](/3d-tutorial/part-6-post-processing/): render targets, `EffectComposer`, bloom and anti-aliasing, and the same chain with TSL nodes.
 7. [Faster frames](/3d-tutorial/part-7-performance/): measuring a frame, draw calls, `InstancedMesh` and `BatchedMesh`, LOD, texture and shadow budgets, and `dispose()`.
-8. **Interaction and physics** (next): picking objects with `Raycaster`, dragging them, and a physics engine.
+8. [Grab, throw, collide](/3d-tutorial/part-8-interaction-physics/): picking objects with `Raycaster`, dragging them, and Rapier physics, plus a wrap-up of the series.
 
-The order may change as I write, but the direction will not: from "it renders" to "I know why it renders like that".
+It goes from "it renders" to "I know why it renders like that".
 
 ## What Three.js is, and how it relates to WebGL and WebGPU
 

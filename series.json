@@ -1,14 +1,8 @@
 {
   "title": "Three.js from Scratch",
   "subtitle": "3D for the web with Three.js, WebGL and WebGPU",
-  "lead": "A step-by-step series for frontend developers: from a first lit cube to shaders, WebGPU and compute. Every part comes with diagrams, screenshots and a live demo you can open in your browser.",
-  "planned": [
-    {
-      "part": 8,
-      "title": "Interaction and Physics",
-      "about": "Picking objects with Raycaster, including instances, dragging them, and a physics engine (Rapier) so thousands of instanced objects fall, collide and stack."
-    }
-  ],
+  "lead": "A step-by-step series for frontend developers, now complete in eight parts: from a first lit cube to shaders, WebGPU, performance and physics. Every part comes with diagrams, screenshots and a live demo you can open in your browser.",
+  "planned": [],
   "support": {
     "text": "If this saved you an hour, a coffee keeps the series going ☕",
     "platforms": [
