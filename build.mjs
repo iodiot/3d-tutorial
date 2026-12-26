@@ -5,7 +5,7 @@ import path from 'node:path';
 import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js';
 
-const ROOT = path.dirname(new URL(import.meta.url).pathname);
+const ROOT = path.dirname(decodeURIComponent(new URL(import.meta.url).pathname));
 const OUT = path.join(ROOT, 'dist');
 const BASE = '/3d-tutorial/';
 const SITE = 'https://iodiot.github.io';
@@ -70,8 +70,10 @@ function layout({ title, desc, body, canonical, image = `${BASE}images/social-ca
 <meta property="og:image" content="${esc(ogImage)}">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="${Number(imageHeight) || 630}">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d12'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='16' text-anchor='middle' fill='%237cf5d4'%3E3D%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="${BASE}assets/style.css?v=5">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d1013'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='16' text-anchor='middle' fill='%23eda63c'%3E3D%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Darker+Grotesque:wght@800;900&family=Golos+Text:wght@400..900&family=Instrument+Sans:ital,wght@0,400..700;1,400..700&display=swap">
+<link rel="stylesheet" href="${BASE}assets/style.css?v=6">
 </head>
 <body>
 <div class="bg"></div>
@@ -186,6 +188,7 @@ for (const p of parts) write(`${p.slug}/index.html`, partPage(p));
 fs.cpSync(path.join(ROOT, 'images'), path.join(OUT, 'images'), { recursive: true });
 fs.cpSync(path.join(ROOT, 'demos'), path.join(OUT, 'demos'), { recursive: true });
 fs.cpSync(path.join(ROOT, 'site/style.css'), path.join(OUT, 'assets/style.css'));
+fs.cpSync(path.join(ROOT, 'site/band.jpg'), path.join(OUT, 'assets/band.jpg'));
 write('.nojekyll', '');
 write('404.html', layout({ title: 'Not found', desc: '', canonical: BASE, body: `<section class="hero"><h1>404</h1><p class="lead"><a href="${BASE}">Back to the tutorial</a></p></section>` }));
 console.log(`built ${parts.length} part(s), ${planned.length} planned -> dist/`);
